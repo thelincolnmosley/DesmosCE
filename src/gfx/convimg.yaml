@@ -1,0 +1,63 @@
+palettes:
+  - name: global_palette
+    fixed-entries:
+      - color: {index: 0,  r: 255, g: 0,   b: 128}
+      - color: {index: 1,  r: 255, g: 255, b: 255}
+      - color: {index: 2,  r: 0,   g: 0,   b: 0}
+      - color: {index: 3,  r: 18,  g: 122, b: 61}
+      - color: {index: 4,  r: 137, g: 189, b: 158}
+      - color: {index: 5,  r: 47,  g: 114, b: 220}
+      - color: {index: 6,  r: 247, g: 247, b: 247}
+      - color: {index: 7,  r: 237, g: 237, b: 237}
+      - color: {index: 8,  r: 204, g: 204, b: 204}
+      - color: {index: 9,  r: 102, g: 102, b: 102}
+      - color: {index: 10, r: 232, g: 232, b: 232}
+      - color: {index: 11, r: 189, g: 189, b: 189}
+      - color: {index: 12, r: 136, g: 136, b: 136}
+      - color: {index: 13, r: 220, g: 220, b: 220}
+      - color: {index: 14, r: 199, g: 68,  b: 64}
+      - color: {index: 15, r: 45,  g: 112, b: 179}
+      - color: {index: 16, r: 52,  g: 133, b: 67}
+      - color: {index: 17, r: 250, g: 126, b: 25}
+      - color: {index: 18, r: 96,  g: 66,  b: 166}
+      - color: {index: 19, r: 238, g: 184, b: 182}
+      - color: {index: 20, r: 179, g: 205, b: 230}
+      - color: {index: 21, r: 181, g: 215, b: 188}
+      - color: {index: 22, r: 253, g: 209, b: 171}
+      - color: {index: 23, r: 200, g: 188, b: 227}
+      - color: {index: 24, r: 200, g: 200, b: 200}
+      - color: {index: 25, r: 220, g: 232, b: 250}
+      - color: {index: 26, r: 217, g: 48,  b: 37}
+      - color: {index: 27, r: 14,  g: 97,  b: 48}
+      - color: {index: 28, r: 254, g: 254, b: 254}
+
+converts:
+  - name: sprites
+    palette: global_palette
+    transparent-color-index: 0
+    style: rlet
+    images:
+      - logo_desmos.png
+      - powered_desmos.png
+      - ic_plus.png
+      - ic_undo.png
+      - ic_redo.png
+      - ic_gear.png
+      - ic_hide.png
+      - ic_show.png
+      - ic_wrench.png
+      - ic_zoom_in.png
+      - ic_zoom_out.png
+      - ic_home.png
+      - ic_kbd.png
+      - ic_curve.png
+      - ic_table.png
+      - ic_warn.png
+
+outputs:
+  - type: c
+    include-file: gfx.h
+    palettes:
+      - global_palette
+    converts:
+      - sprites

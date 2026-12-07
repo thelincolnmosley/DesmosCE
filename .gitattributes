@@ -1,0 +1,8 @@
+* text=auto
+*.png binary
+*.8xp binary
+*.8xg binary
+*.S text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+*.py text eol=lf

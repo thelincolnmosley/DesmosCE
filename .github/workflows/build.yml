@@ -1,0 +1,45 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CE toolchain
+        run: |
+          curl -sL https://github.com/CE-Programming/toolchain/releases/latest/download/CEdev-Linux.tar.gz | tar xz -C "$HOME"
+          echo "$HOME/CEdev/bin" >> "$GITHUB_PATH"
+      - name: Generate assets
+        run: python tools/gen_assets.py
+      - name: Build (warnings are errors)
+        run: |
+          make gfx
+          make CFLAGS="-Wall -Wextra -Oz -Werror"
+      - name: Check size budget
+        run: |
+          python - <<'EOF'
+          import re
+          t = open("bin/DESMOS.map").read()
+          m = re.search(r'^\.data\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)', t, re.M)
+          size = int(m.group(1), 16) + int(m.group(2), 16) - 0xD1A87F
+          print("uncompressed bytes:", size)
+          assert size < 64500, "binary too large for userMem"
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DESMOS
+          path: bin/DESMOS.8xp
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: bin/DESMOS.8xp
