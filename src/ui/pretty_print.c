@@ -5,19 +5,18 @@
 #include <graphx.h>
 #include <string.h>
 
-static const char *const k_upright_funcs[] = {
-    "arcsin", "arccos", "arctan", "nthRoot",
-    "floor", "round", "asin", "acos", "atan",
-    "sinh", "cosh", "tanh", "sqrt", "ceil", "sign",
-    "sin", "cos", "tan", "exp", "log", "abs", "mod", "gcd", "lcm", "nPr", "nCr", "ln"
-};
+static const char k_upright_funcs[] =
+    "arcsin\0arccos\0arctan\0nthRoot\0floor\0round\0asin\0acos\0atan\0"
+    "sinh\0cosh\0tanh\0sqrt\0ceil\0sign\0sin\0cos\0tan\0exp\0log\0abs\0"
+    "mod\0gcd\0lcm\0nPr\0nCr\0ln";
 
 static int match_upright_func(const char *s) {
-    for (size_t i = 0; i < sizeof(k_upright_funcs) / sizeof(k_upright_funcs[0]); i++) {
-        size_t fl = strlen(k_upright_funcs[i]);
-        if (strncmp(s, k_upright_funcs[i], fl) == 0 && !isalpha((unsigned char)s[fl])) {
+    for (const char *f = k_upright_funcs; *f; ) {
+        size_t fl = strlen(f);
+        if (strncmp(s, f, fl) == 0 && !isalpha((unsigned char)s[fl])) {
             return (int)fl;
         }
+        f += fl + 1;
     }
     return 0;
 }
@@ -45,6 +44,7 @@ static void check_cursor(PPState *st, uint8_t idx, int y_off, int h) {
     }
 }
 
+__attribute__((noinline))
 static void emit_glyph(PPState *st, uint8_t code, int y_off, bool italic) {
     if (st->dry_run) {
         char tmp[2] = { (char)code, '\0' };
@@ -58,6 +58,7 @@ static void emit_glyph(PPState *st, uint8_t code, int y_off, bool italic) {
     }
 }
 
+__attribute__((noinline))
 static void emit_sup_char(PPState *st, char ch, int y_off) {
     if (st->dry_run) {
         char tmp[2] = { ch, '\0' };
@@ -69,10 +70,12 @@ static void emit_sup_char(PPState *st, char ch, int y_off) {
 
 __attribute__((noinline))
 static uint8_t find_matching_paren(const char *s, uint8_t open_idx, uint8_t len) {
+    char open_ch = s[open_idx];
+    char close_ch = (open_ch == '{') ? '}' : ')';
     int depth = 1;
     for (uint8_t i = open_idx + 1; i < len; i++) {
-        if (s[i] == '(') depth++;
-        else if (s[i] == ')') {
+        if (s[i] == open_ch) depth++;
+        else if (s[i] == close_ch) {
             depth--;
             if (depth == 0) return i;
         }
@@ -84,7 +87,7 @@ __attribute__((noinline))
 static uint8_t scan_atom_end(const char *s, uint8_t i, uint8_t end, uint8_t len) {
     if (i >= end) return i;
     uint8_t p = i;
-    if (s[p] == '(') {
+    if (s[p] == '(' || s[p] == '{') {
         uint8_t cl = find_matching_paren(s, p, len);
         p = (cl < end) ? (cl + 1) : end;
     } else if (s[p] == '|') {
@@ -110,7 +113,7 @@ static uint8_t scan_atom_end(const char *s, uint8_t i, uint8_t end, uint8_t len)
 
     if (p < end && s[p] == '^') {
         p++;
-        if (p < end && s[p] == '(') {
+        if (p < end && (s[p] == '(' || s[p] == '{')) {
             uint8_t cl = find_matching_paren(s, p, len);
             p = (cl < end) ? (cl + 1) : end;
         } else {
@@ -125,6 +128,7 @@ static uint8_t scan_atom_end(const char *s, uint8_t i, uint8_t end, uint8_t len)
     return p;
 }
 
+__attribute__((noinline))
 static void render_span(PPState *st, const char *s, uint8_t start, uint8_t end, uint8_t len, bool sup, int y_off) {
     uint8_t i = start;
     const int cur_h = sup ? 8 : 10;
@@ -135,14 +139,14 @@ static void render_span(PPState *st, const char *s, uint8_t start, uint8_t end, 
             uint8_t ae = (s[i] == '/') ? i : scan_atom_end(s, i, end, len);
             if ((ae > i && ae < end && s[ae] == '/') || s[i] == '/') {
                 uint8_t ns = i, ne = ae;
-                bool n_wrapped = (ne > ns + 1 && s[ns] == '(' && s[ne - 1] == ')' &&
+                bool n_wrapped = (ne > ns + 1 && s[ns] == '{' && s[ne - 1] == '}' &&
                                   find_matching_paren(s, ns, len) == ne - 1);
                 uint8_t nis = n_wrapped ? (ns + 1) : ns;
                 uint8_t nie = n_wrapped ? (ne - 1) : ne;
 
                 uint8_t ds = ae + 1;
                 uint8_t de = (ds < end) ? scan_atom_end(s, ds, end, len) : ds;
-                bool d_wrapped = (de > ds + 1 && s[ds] == '(' && s[de - 1] == ')' &&
+                bool d_wrapped = (de > ds + 1 && s[ds] == '{' && s[de - 1] == '}' &&
                                   find_matching_paren(s, ds, len) == de - 1);
                 uint8_t dis = d_wrapped ? (ds + 1) : ds;
                 uint8_t die = d_wrapped ? (de - 1) : de;
@@ -192,6 +196,12 @@ static void render_span(PPState *st, const char *s, uint8_t start, uint8_t end, 
 
         check_cursor(st, i, y_off, cur_h);
 
+        /* Internal fraction slot delimiters should not draw literally */
+        if (s[i] == '{' || s[i] == '}') {
+            i++;
+            continue;
+        }
+
         /* sqrt(...) -> crisp radical + vinculum overbar */
         if (!sup && i + 5 <= end && strncmp(&s[i], "sqrt(", 5) == 0 &&
             !(st->cursor > i && st->cursor < i + 5)) {
@@ -237,14 +247,9 @@ static void render_span(PPState *st, const char *s, uint8_t start, uint8_t end, 
                 }
                 continue;
             }
-            uint8_t e_end = i + 1;
-            if (e_end < end && s[e_end] == '-') e_end++;
-            if (e_end < end && isdigit((unsigned char)s[e_end])) {
-                while (e_end < end && isdigit((unsigned char)s[e_end])) e_end++;
-            } else if (e_end < end && isalpha((unsigned char)s[e_end])) {
-                e_end++;
-            }
-            if (e_end > i + 1) {
+            uint8_t es = (i + 1 < end && s[i + 1] == '-') ? (i + 2) : (i + 1);
+            uint8_t e_end = scan_atom_end(s, es, end, len);
+            if (e_end > es) {
                 render_span(st, s, i + 1, e_end, len, true, y_off - 3);
                 i = e_end;
                 continue;
@@ -336,6 +341,21 @@ int pretty_draw_expr(const char *text, uint8_t len, uint8_t cursor,
 
     render_span(&st, text, 0, len, len, false, 0);
     check_cursor(&st, len, 0, 10);
+
+    /* Ghost closing ')' for unclosed '(' (excluding sqrt radical '(') */
+    int open_parens = 0;
+    for (uint8_t k = 0; k < len; k++) {
+        if (text[k] == '(') {
+            bool is_sqrt_rad = (k >= 4 && strncmp(&text[k - 4], "sqrt", 4) == 0 &&
+                                !(cursor > k - 4 && cursor <= k));
+            if (!is_sqrt_rad) open_parens++;
+        } else if (text[k] == ')' && open_parens > 0) {
+            open_parens--;
+        }
+    }
+    for (int g = 0; g < open_parens && g < 4; g++) {
+        st.pen_x += font_draw_glyph(')', st.pen_x, y, COL_MUTED, false);
+    }
 
     if (out_cursor_x) *out_cursor_x = st.cursor_px;
     gfx_SetClipRegion(0, 0, SCREEN_W, SCREEN_H);

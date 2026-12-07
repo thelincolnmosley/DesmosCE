@@ -12,11 +12,12 @@ A native eZ80 port of the **Desmos Graphing Calculator (Ohio Test Mode UI)** for
 
 ## Features
 - Sidebar expression list + graph, laid out like the Ohio Desmos test UI (`#127a3d` header).
-- `y=f(x)`, `f(x)=…` functions, bare expressions with inline results, `x=c` lines, inequalities with shading.
-- Desmos-style stacked fractions: `/` always builds a 2D fraction with a bar.
-- Sliders (with play), tables (`x1 | y1`), linked `f(x)` tables that auto-update, `Enter` adds auto-incremented rows.
+- `y=f(x)`, `f(x)=…` functions, bare expressions with inline results, inequalities with shading, and `x=c` vertical lines that also define `x` (so `x+4` evaluates to `9`, while `y=x+4` still graphs).
+- Desmos-style stacked fractions (`/` builds a 2D fraction with a bar) that preserve user parentheses (`(3232)/(3232)`, `(343243/2312)`).
+- Auto-closing formulas (`gcd(12,18`, `sin(30`) with gray ghost `)` that evaluate without requiring a trailing `)`.
+- Sliders (with live dependent updates and play), tables (`x1 | y1`), linked `f(x)` tables that auto-update, `Enter` adds auto-incremented rows.
 - Points of interest (roots, y-intercept, extrema, intersections) and trace.
-- Fast panning with a settle-and-sharpen pass; press-only (no hold-to-repeat) arrow navigation.
+- Smooth panning (8px preview, world-space POI tracking, quick sharpen settle) and instant popup scrolling; timer-gated hold auto-repeat on D-pad and `Del`.
 - Ohio test restrictions: starts blank every launch, Degrees by default, only Expression and Table items, disabled functions report `Disabled in Ohio`.
 
 ## Controls
@@ -28,6 +29,7 @@ A native eZ80 port of the **Desmos Graphing Calculator (Ohio Test Mode UI)** for
 | `zoom` | Zoom menu |
 | `window` | Wrench (settings) |
 | `2nd` `y=` | Color / hide expression |
+| `2nd` `2nd` | Enter shortcut |
 | `sto→` | Cycle `=  <  >  <=  >=` |
 | `2nd` `sto→` | Toggle fraction / decimal result |
 | `math` | Function drawer |
@@ -49,10 +51,10 @@ make gfx                     # convert PNGs with convimg
 make                         # builds bin/DESMOS.8xp
 ```
 
-The compiled program must stay under the 65,535-byte `userMem` limit once decompressed (currently ~64.0 KB). Check `bin/DESMOS.map` after each change; see [AGENTS.md](AGENTS.md).
+The compiled program must stay under the 65,535-byte `userMem` limit once decompressed (currently ~64.5 KB). Check `bin/DESMOS.map` after each change; see [AGENTS.md](AGENTS.md).
 
 ## Test / screenshots
-`tools/cemu_shot.py` drives [CEmu](https://ce-programming.github.io/CEmu/) headlessly and saves screenshots. It needs your own ROM dump: set `CEMU_ROM` (and `CEMU_EXE` if CEmu isn't at `C:\CEmu\CEmu.exe`).
+`tools/cemu_shot.py` drives [CEmu](https://ce-programming.github.io/CEmu/) headlessly and saves screenshots. It needs your own ROM dump: set `CEMU_ROM` or `TI84CE_ROM` (and optionally `CEMU_EXE` if CEmu isn't at `C:\CEmu\CEmu.exe`).
 
 ```
 python tools/cemu_shot.py --out tests/shot.png --keys "key|1" "key|/" "key|2"
@@ -61,7 +63,7 @@ python tools/cemu_shot.py --out tests/shot.png --keys "key|1" "key|/" "key|2"
 ## Project layout
 ```
 src/main.c        app state machine, event handlers, render loop
-src/input.*       keypad polling (press-only D-pad, 2nd/alpha)
+src/input.*       keypad polling (timer-gated hold auto-repeat, 2nd/alpha, 2nd+2nd Enter)
 src/math/         parser, bytecode evaluator, grapher, points of interest
 src/ui/           chrome, expression list, graph, popups, fonts, pretty-printer
 src/asm/          eZ80 assembly hot loops

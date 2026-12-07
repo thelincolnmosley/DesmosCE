@@ -97,6 +97,7 @@ static void restore_snap(const UndoSnap *s) {
         g_app.exprs[i].color_idx = s->color_idx[i];
         g_app.exprs[i].visible = s->visible[i];
         g_app.exprs[i].is_table = s->is_table[i];
+        if (!g_app.exprs[i].is_table) g_app.exprs[i].table_src_expr = -1;
     }
     app_compile_all();
 }
@@ -329,6 +330,15 @@ static void handle_toolbar_event(InputEvent ev) {
     }
 }
 
+static void reeval_non_curves(void) {
+    for (int i = 0; i < g_app.expr_count; i++) {
+        Expr *d = &g_app.exprs[i];
+        if (d->type == EXPR_VERTICAL_X || d->type == EXPR_EVAL || d->type == EXPR_POINT) {
+            parser_compile_expr(d);
+        }
+    }
+}
+
 static void sync_slider_text(Expr *e) {
     char nbuf[16];
     char prefix[3] = { e->slider_var, '=', '\0' };
@@ -336,9 +346,20 @@ static void sync_slider_text(Expr *e) {
     fmt_str2(prefix, nbuf, e->text, EXPR_TEXT_MAX);
     e->len = (uint8_t)strlen(e->text);
     e->cursor = e->len;
+    reeval_non_curves();
     app_update_tables();
     g_app.dirty_graph = true;
     g_app.dirty_sidebar = true;
+}
+
+__attribute__((noinline))
+static void select_expr(uint8_t idx, bool enter_slider) {
+    g_app.active_expr = idx;
+    Expr *ne = &g_app.exprs[idx];
+    if (ne->is_table) g_app.focus = FOCUS_TABLE;
+    else if (enter_slider && ne->type == EXPR_SLIDER) g_app.focus = FOCUS_SLIDER;
+    else g_app.focus = FOCUS_LIST;
+    ui_expr_keep_visible();
 }
 
 __attribute__((noinline))
@@ -348,9 +369,7 @@ static void handle_slider_event(InputEvent ev) {
         g_app.focus = FOCUS_LIST;
     } else if (ev.kind == ACT_DOWN) {
         if (g_app.active_expr + 1 < g_app.expr_count) {
-            g_app.active_expr++;
-            g_app.focus = g_app.exprs[g_app.active_expr].is_table ? FOCUS_TABLE : FOCUS_LIST;
-            ui_expr_keep_visible();
+            select_expr(g_app.active_expr + 1, false);
         }
     } else if (ev.kind == ACT_LEFT) {
         e->slider_val -= e->slider_step;
@@ -437,9 +456,7 @@ static void handle_table_event(InputEvent ev) {
         if (e->table_row > 0) {
             e->table_row--;
         } else if (g_app.active_expr > 0) {
-            g_app.active_expr--;
-            g_app.focus = g_app.exprs[g_app.active_expr].is_table ? FOCUS_TABLE : FOCUS_LIST;
-            ui_expr_keep_visible();
+            select_expr(g_app.active_expr - 1, false);
         } else {
             g_app.focus = FOCUS_TOOLBAR;
         }
@@ -449,9 +466,7 @@ static void handle_table_event(InputEvent ev) {
         if (e->table_row + 1 < e->table_count) {
             e->table_row++;
         } else if (g_app.active_expr + 1 < g_app.expr_count) {
-            g_app.active_expr++;
-            g_app.focus = g_app.exprs[g_app.active_expr].is_table ? FOCUS_TABLE : FOCUS_LIST;
-            ui_expr_keep_visible();
+            select_expr(g_app.active_expr + 1, false);
         }
         return;
     }
@@ -491,9 +506,11 @@ static void handle_table_event(InputEvent ev) {
         }
         return;
     }
+    char *cell = (e->table_col == 0) ? e->tx_str[e->table_row] : e->ty_str[e->table_row];
+    bool ro_col = (e->table_src_expr >= 0 && e->table_col == 1);
+
     if (ev.kind == ACT_CHAR && ((ev.ch >= '0' && ev.ch <= '9') || ev.ch == '.' || ev.ch == '-')) {
-        if (e->table_src_expr >= 0 && e->table_col == 1) return;
-        char *cell = (e->table_col == 0) ? e->tx_str[e->table_row] : e->ty_str[e->table_row];
+        if (ro_col) return;
         size_t len = strlen(cell);
         if (len + 1 < TABLE_CELL_MAX) {
             cell[len] = ev.ch;
@@ -503,12 +520,7 @@ static void handle_table_event(InputEvent ev) {
         return;
     }
     if (ev.kind == ACT_KEY_DEL) {
-        if (e->table_src_expr >= 0 && e->table_col == 1) {
-            if (g_app.edit_mode) delete_expr_at(g_app.active_expr);
-            return;
-        }
-        char *cell = (e->table_col == 0) ? e->tx_str[e->table_row] : e->ty_str[e->table_row];
-        size_t len = strlen(cell);
+        size_t len = ro_col ? 0 : strlen(cell);
         if (len > 0) {
             cell[len - 1] = '\0';
             reparse_table_cell(e, e->table_row, e->table_col);
@@ -520,13 +532,21 @@ static void handle_table_event(InputEvent ev) {
     if (ev.kind == ACT_KEY_CLEAR) {
         if (g_app.edit_mode) {
             delete_expr_at(g_app.active_expr);
-        } else if (!(e->table_src_expr >= 0 && e->table_col == 1)) {
-            char *cell = (e->table_col == 0) ? e->tx_str[e->table_row] : e->ty_str[e->table_row];
+        } else if (!ro_col) {
             cell[0] = '\0';
             reparse_table_cell(e, e->table_row, e->table_col);
         }
         return;
     }
+}
+
+__attribute__((noinline))
+static void del_span(Expr *e, uint8_t start, uint8_t count) {
+    app_push_undo();
+    memmove(&e->text[start], &e->text[start + count], e->len - (start + count) + 1);
+    e->len -= count;
+    e->cursor = start;
+    app_compile_all();
 }
 
 __attribute__((noinline))
@@ -564,12 +584,7 @@ static void handle_list_event(InputEvent ev) {
 
     if (ev.kind == ACT_UP) {
         if (g_app.active_expr > 0) {
-            g_app.active_expr--;
-            Expr *ne = &g_app.exprs[g_app.active_expr];
-            if (ne->is_table) g_app.focus = FOCUS_TABLE;
-            else if (ne->type == EXPR_SLIDER) g_app.focus = FOCUS_SLIDER;
-            else g_app.focus = FOCUS_LIST;
-            ui_expr_keep_visible();
+            select_expr(g_app.active_expr - 1, true);
         } else {
             g_app.focus = FOCUS_TOOLBAR;
             g_app.toolbar_idx = 0;
@@ -580,36 +595,28 @@ static void handle_list_event(InputEvent ev) {
         if (e->type == EXPR_SLIDER && g_app.focus == FOCUS_LIST) {
             g_app.focus = FOCUS_SLIDER;
         } else if (g_app.active_expr + 1 < g_app.expr_count) {
-            g_app.active_expr++;
-            Expr *ne = &g_app.exprs[g_app.active_expr];
-            if (ne->is_table) g_app.focus = FOCUS_TABLE;
-            else g_app.focus = FOCUS_LIST;
-            ui_expr_keep_visible();
+            select_expr(g_app.active_expr + 1, false);
         }
         return;
     }
-    if (ev.kind == ACT_LEFT) {
-        if (e->cursor > 0) {
-            if (e->cursor >= 3 && e->text[e->cursor - 1] == '(' &&
-                e->text[e->cursor - 2] == '/' && e->text[e->cursor - 3] == ')') {
+    if (ev.kind == ACT_LEFT || ev.kind == ACT_RIGHT ||
+        ev.kind == ACT_2ND_LEFT || ev.kind == ACT_2ND_RIGHT) {
+        if (ev.kind == ACT_2ND_LEFT) {
+            e->cursor = 0;
+        } else if (ev.kind == ACT_2ND_RIGHT) {
+            e->cursor = e->len;
+        } else if (ev.kind == ACT_LEFT && e->cursor > 0) {
+            if (e->cursor >= 3 && strncmp(&e->text[e->cursor - 3], "}/{", 3) == 0) {
                 e->cursor -= 3;
-            } else if (e->cursor >= 2 && e->text[e->cursor - 1] == '(' &&
-                       e->text[e->cursor - 2] == '/') {
+            } else if (e->cursor >= 2 && strncmp(&e->text[e->cursor - 2], "/{", 2) == 0) {
                 e->cursor -= 2;
             } else {
                 e->cursor--;
             }
-        }
-        ui_expr_keep_visible();
-        return;
-    }
-    if (ev.kind == ACT_RIGHT) {
-        if (e->cursor < e->len) {
-            if (e->text[e->cursor] == ')' && e->cursor + 2 < e->len &&
-                e->text[e->cursor + 1] == '/' && e->text[e->cursor + 2] == '(') {
+        } else if (ev.kind == ACT_RIGHT && e->cursor < e->len) {
+            if (e->cursor + 3 <= e->len && strncmp(&e->text[e->cursor], "}/{", 3) == 0) {
                 e->cursor += 3;
-            } else if (e->text[e->cursor] == '/' && e->cursor + 1 < e->len &&
-                       e->text[e->cursor + 1] == '(') {
+            } else if (e->cursor + 2 <= e->len && strncmp(&e->text[e->cursor], "/{", 2) == 0) {
                 e->cursor += 2;
             } else {
                 e->cursor++;
@@ -618,30 +625,34 @@ static void handle_list_event(InputEvent ev) {
         ui_expr_keep_visible();
         return;
     }
-    if (ev.kind == ACT_2ND_LEFT) {
-        e->cursor = 0;
-        ui_expr_keep_visible();
-        return;
-    }
-    if (ev.kind == ACT_2ND_RIGHT) {
-        e->cursor = e->len;
-        ui_expr_keep_visible();
-        return;
-    }
     if (ev.kind == ACT_CHAR) {
         if (ev.ch == '/') {
-            if (e->cursor == 0 || strchr("+-*=(,<", e->text[e->cursor - 1]) != NULL) {
+            if (e->cursor == 0 || strchr("+-*=(,{<", e->text[e->cursor - 1]) != NULL) {
                 if (e->len + 5 < EXPR_TEXT_MAX) {
-                    app_insert_str("()/()");
-                    e->cursor -= 4; /* Place cursor inside numerator () */
+                    app_insert_str("{}/{}");
+                    e->cursor -= 4;
                     ui_expr_keep_visible();
                 }
             } else if (e->len + 3 < EXPR_TEXT_MAX) {
-                app_insert_str("/()");
-                e->cursor--; /* Place cursor inside denominator () */
+                app_insert_str("/{}");
+                e->cursor--;
                 ui_expr_keep_visible();
             }
             return;
+        }
+        if (ev.ch == ')' && e->cursor < e->len && e->text[e->cursor] == '}') {
+            int total_open = 0, inner_open = 0, bdepth = 0;
+            for (uint8_t k = 0; k < e->cursor; k++) {
+                char c = e->text[k];
+                if (c == '{') { if (bdepth == 0) inner_open = 0; bdepth++; }
+                else if (c == '}' && bdepth > 0) { bdepth--; }
+                else if (c == '(') { total_open++; inner_open++; }
+                else if (c == ')') {
+                    if (total_open > 0) total_open--;
+                    if (inner_open > 0) inner_open--;
+                }
+            }
+            if (inner_open == 0 && total_open > 0) e->cursor++;
         }
         char tmp[2] = { ev.ch, '\0' };
         app_insert_str(tmp);
@@ -669,20 +680,17 @@ static void handle_list_event(InputEvent ev) {
     if (ev.kind == ACT_KEY_DEL) {
         if (e->len == 0) {
             delete_expr_at(g_app.active_expr);
-        } else if (e->cursor >= 2 && e->text[e->cursor - 2] == '/' &&
-                   e->text[e->cursor - 1] == '(' && e->cursor < e->len &&
-                   e->text[e->cursor] == ')') {
-            app_push_undo();
-            memmove(&e->text[e->cursor - 2], &e->text[e->cursor + 1], e->len - e->cursor);
-            e->len -= 3;
-            e->cursor -= 2;
-            app_compile_all();
+        } else if (e->cursor >= 1 && e->cursor + 4 <= e->len &&
+                   strncmp(&e->text[e->cursor - 1], "{}/{}", 5) == 0) {
+            del_span(e, e->cursor - 1, 5);
+        } else if (e->cursor >= 4 && e->cursor + 1 <= e->len &&
+                   strncmp(&e->text[e->cursor - 4], "{}/{}", 5) == 0) {
+            del_span(e, e->cursor - 4, 5);
+        } else if (e->cursor >= 2 && e->cursor < e->len &&
+                   strncmp(&e->text[e->cursor - 2], "/{}", 3) == 0) {
+            del_span(e, e->cursor - 2, 3);
         } else if (e->cursor > 0) {
-            app_push_undo();
-            memmove(&e->text[e->cursor - 1], &e->text[e->cursor], e->len - e->cursor + 1);
-            e->len--;
-            e->cursor--;
-            app_compile_all();
+            del_span(e, e->cursor - 1, 1);
         }
         return;
     }
@@ -732,18 +740,20 @@ __attribute__((noinline))
 static void handle_graph_event(InputEvent ev) {
     float dx = (g_app.cfg.x_max - g_app.cfg.x_min) * 0.12f;
     float dy = (g_app.cfg.y_max - g_app.cfg.y_min) * 0.12f;
-    if (ev.kind == ACT_LEFT) {
-        g_app.cfg.x_min -= dx; g_app.cfg.x_max -= dx;
-        g_app.dirty_graph = true; g_app.pan_fast = true; g_app.pan_timer_start = timer_Get(1);
-    } else if (ev.kind == ACT_RIGHT) {
-        g_app.cfg.x_min += dx; g_app.cfg.x_max += dx;
-        g_app.dirty_graph = true; g_app.pan_fast = true; g_app.pan_timer_start = timer_Get(1);
-    } else if (ev.kind == ACT_UP) {
-        g_app.cfg.y_min += dy; g_app.cfg.y_max += dy;
-        g_app.dirty_graph = true; g_app.pan_fast = true; g_app.pan_timer_start = timer_Get(1);
-    } else if (ev.kind == ACT_DOWN) {
-        g_app.cfg.y_min -= dy; g_app.cfg.y_max -= dy;
-        g_app.dirty_graph = true; g_app.pan_fast = true; g_app.pan_timer_start = timer_Get(1);
+    if (ev.kind == ACT_LEFT || ev.kind == ACT_RIGHT || ev.kind == ACT_UP || ev.kind == ACT_DOWN) {
+        InputActionKind k = ev.kind;
+        for (;;) {
+            if (k == ACT_LEFT)       { g_app.cfg.x_min -= dx; g_app.cfg.x_max -= dx; }
+            else if (k == ACT_RIGHT) { g_app.cfg.x_min += dx; g_app.cfg.x_max += dx; }
+            else if (k == ACT_UP)    { g_app.cfg.y_min += dy; g_app.cfg.y_max += dy; }
+            else                     { g_app.cfg.y_min -= dy; g_app.cfg.y_max -= dy; }
+            InputActionKind nk = input_peek_kind();
+            if (nk != ACT_LEFT && nk != ACT_RIGHT && nk != ACT_UP && nk != ACT_DOWN) break;
+            k = input_poll().kind;
+        }
+        g_app.dirty_graph = true;
+        g_app.pan_fast = true;
+        g_app.pan_timer_start = timer_Get(1);
     } else if (ev.kind == ACT_CHAR && ev.ch == '+') {
         app_zoom_scale(0.8f);
     } else if (ev.kind == ACT_CHAR && ev.ch == '-') {
@@ -786,7 +796,7 @@ static void trace_snap_nearest_poi(bool jump_next) {
 
     int tpx = graph_x_to_px(g_app.trace_x);
     for (uint8_t i = 0; i < g_app.poi_count; i++) {
-        if (abs(g_app.pois[i].px - tpx) <= 6) {
+        if (abs(graph_x_to_px(g_app.pois[i].x) - tpx) <= 6) {
             g_app.trace_x = g_app.pois[i].x;
             g_app.trace_y = g_app.pois[i].y;
             g_app.trace_valid = isfinite(g_app.trace_y);
@@ -823,15 +833,9 @@ static void start_trace_mode(void) {
 __attribute__((noinline))
 static void handle_trace_event(InputEvent ev) {
     float step = (g_app.cfg.x_max - g_app.cfg.x_min) / (float)graph_w() * 2.0f;
-    if (ev.kind == ACT_LEFT) {
-        g_app.trace_x -= step;
+    if (ev.kind == ACT_LEFT || ev.kind == ACT_RIGHT) {
+        g_app.trace_x += (ev.kind == ACT_RIGHT) ? step : -step;
         if (g_app.trace_x < g_app.cfg.x_min) g_app.trace_x = g_app.cfg.x_min;
-        g_app.trace_y = eval_expr_at(&g_app.exprs[g_app.trace_expr], g_app.trace_x);
-        g_app.trace_valid = isfinite(g_app.trace_y);
-        trace_snap_nearest_poi(false);
-        g_app.dirty_graph = true;
-    } else if (ev.kind == ACT_RIGHT) {
-        g_app.trace_x += step;
         if (g_app.trace_x > g_app.cfg.x_max) g_app.trace_x = g_app.cfg.x_max;
         g_app.trace_y = eval_expr_at(&g_app.exprs[g_app.trace_expr], g_app.trace_x);
         g_app.trace_valid = isfinite(g_app.trace_y);
@@ -907,33 +911,43 @@ static void init_app(void) {
 }
 
 __attribute__((noinline))
+static void copy_from_screen(int x, int y, int w, int h) {
+    gfx_CopyRectangle(gfx_screen, gfx_buffer, x, y, x, y, w, h);
+}
+
+__attribute__((noinline))
 static void render_frame(void) {
-    static bool prev_popup = false;
+    static AppFocus prev_popup_focus = FOCUS_LIST;
     bool cur_popup = (g_app.focus >= FOCUS_POPUP_ADD);
+    bool same_popup = cur_popup && (g_app.focus == prev_popup_focus);
+    bool popup_changed_bg = (prev_popup_focus >= FOCUS_POPUP_ADD) && (g_app.focus != prev_popup_focus);
 
     gfx_Wait();
-    if (g_app.dirty_graph || prev_popup) {
+    if (!g_app.dirty_graph && !g_app.dirty_sidebar && !popup_changed_bg && (same_popup || !cur_popup)) {
+        gfx_BlitScreen();
+        if (cur_popup) ui_popups_draw();
+        ui_chrome_draw_header();
+        prev_popup_focus = g_app.focus;
+        gfx_SwapDraw();
+        return;
+    }
+
+    if (g_app.dirty_graph || popup_changed_bg) {
         ui_graph_draw();
-        ui_chrome_draw_graph_buttons();
         g_app.dirty_graph = false;
     } else {
-        gfx_CopyRectangle(gfx_screen, gfx_buffer,
-                          graph_x0(), graph_y0(),
-                          graph_x0(), graph_y0(),
-                          graph_w(), graph_h());
-        ui_chrome_draw_graph_buttons();
+        copy_from_screen(graph_x0(), graph_y0(), graph_w(), graph_h());
     }
-    if (g_app.dirty_sidebar || prev_popup || cur_popup || g_app.sidebar_collapsed) {
+    ui_chrome_draw_graph_buttons();
+    if (g_app.dirty_sidebar || popup_changed_bg || g_app.sidebar_collapsed) {
         ui_chrome_draw_sidebar();
         g_app.dirty_sidebar = false;
     } else {
-        gfx_CopyRectangle(gfx_screen, gfx_buffer,
-                          0, HEADER_H, 0, HEADER_H,
-                          SIDEBAR_W, SCREEN_H - HEADER_H);
+        copy_from_screen(0, HEADER_H, SIDEBAR_W, SCREEN_H - HEADER_H);
     }
     ui_chrome_draw_header();
     ui_popups_draw();
-    prev_popup = cur_popup;
+    prev_popup_focus = g_app.focus;
     gfx_SwapDraw();
 }
 
@@ -951,16 +965,24 @@ int main(void) {
 
     render_frame();
 
+    static uint8_t prev_mod = 0;
+
     while (g_app.running) {
         InputEvent ev = input_poll();
         bool need_redraw = false;
+
+        uint8_t cur_mod = (g_input.second_lock ? 1 : 0) | (g_input.alpha_lock ? 2 : 0);
+        if (cur_mod != prev_mod) {
+            prev_mod = cur_mod;
+            need_redraw = true;
+        }
 
         if (tick_sliders()) {
             need_redraw = true;
         }
 
         if (g_app.pan_fast && !input_dpad_held() &&
-            (uint32_t)(timer_Get(1) - g_app.pan_timer_start) > 8192u) {
+            (uint32_t)(timer_Get(1) - g_app.pan_timer_start) > 6000u) {
             g_app.pan_fast = false;
             g_app.dirty_graph = true;
             poi_compute_for_active();
@@ -977,7 +999,6 @@ int main(void) {
         }
 
         if (ui_popups_handle_event(ev)) {
-            g_app.dirty_sidebar = true;
             render_frame();
             continue;
         }

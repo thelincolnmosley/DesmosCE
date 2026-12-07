@@ -8,12 +8,6 @@ extern "C" {
 #endif
 
 /**
- * Draw a horizontal dashed line directly into 320x240 8bpp VRAM buffer.
- * dash_mask is an 8-bit pattern tested against (x & 7) (e.g. 0xF0 = 4px on, 4px off).
- */
-void asm_hline_dashed(uint8_t *vbuf, int x1, int x2, int y, uint8_t color, uint8_t dash_mask);
-
-/**
  * Draw a vertical dashed line directly into 320x240 8bpp VRAM buffer.
  * dash_mask is an 8-bit pattern tested against (y & 7).
  */

@@ -3,6 +3,7 @@
 #include "grapher.h"
 #include "../app.h"
 #include "../ui/font.h"
+#include "../ui/ui_chrome.h"
 #include <graphx.h>
 #include <math.h>
 #include <stdlib.h>
@@ -184,7 +185,11 @@ void poi_draw(void) {
 
     gfx_SetColor(COL_POI_GRAY);
     for (uint8_t i = 0; i < g_app.poi_count; i++) {
-        gfx_FillCircle(g_app.pois[i].px, g_app.pois[i].py, 2);
+        int px = graph_x_to_px(g_app.pois[i].x);
+        int py = graph_y_to_py(g_app.pois[i].y);
+        if (px >= gx - 2 && px < gx + gw + 2 && py >= gy - 2 && py < gy + gh + 2) {
+            gfx_FillCircle(px, py, 2);
+        }
     }
 
     if (g_app.focus == FOCUS_TRACE && g_app.trace_valid) {
@@ -195,7 +200,7 @@ void poi_draw(void) {
             gfx_FillCircle(tpx, tpy, 3);
         }
 
-        char xb[14], yb[14], t1[20], t2[28], pill[32];
+        static char xb[14], yb[14], t1[20], t2[28], pill[32];
         eval_format_num(g_app.trace_x, xb, sizeof(xb), 4);
         eval_format_num(g_app.trace_y, yb, sizeof(yb), 4);
         fmt_str2("(", xb, t1, sizeof(t1));
@@ -214,10 +219,7 @@ void poi_draw(void) {
 
         gfx_SetColor(COL_SHADOW);
         gfx_FillRectangle(px + 1, py + 1, pw, ph);
-        gfx_SetColor(COL_BG);
-        gfx_FillRectangle(px, py, pw, ph);
-        gfx_SetColor(COL_BORDER);
-        gfx_Rectangle(px, py, pw, ph);
+        ui_fill_box(px, py, pw, ph, COL_BG, COL_BORDER);
         font6_draw_str(pill, px + 4, py + 3, COL_TEXT);
     }
 

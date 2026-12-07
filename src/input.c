@@ -1,5 +1,9 @@
 #include "input.h"
 #include <string.h>
+#include <sys/timers.h>
+
+#define HOLD_DELAY_TICKS  13107u /* ~400 ms at 32,768 Hz */
+#define HOLD_REPEAT_TICKS 3277u  /* ~100 ms at 32,768 Hz */
 
 InputState g_input;
 
@@ -20,6 +24,7 @@ void input_wait_release(void) {
     do {
         kb_Scan();
     } while (kb_AnyKey());
+    g_input.hold_key = 0;
     save_prev_keys();
 }
 
@@ -91,14 +96,23 @@ static void queue_push(InputEvent ev) {
 void input_pump(void) {
     kb_Scan();
     InputEvent ev = { ACT_NONE, 0, NULL };
+    bool keep_hold = false;
 
-    /* Sticky 2nd / Alpha modifiers */
+    /* Sticky 2nd / Alpha modifiers (2nd twice acts as Enter) */
     if (edge_down(kb_Key2nd)) {
-        g_input.second_lock = !g_input.second_lock;
-        if (g_input.second_lock) g_input.alpha_lock = false;
+        if (g_input.second_lock) {
+            /* [2nd] [2nd]: a second tap has no other meaning, so it acts as [enter] */
+            g_input.second_lock = false;
+            ev.kind = ACT_KEY_ENTER;
+        } else {
+            g_input.hold_key = 0;
+            g_input.second_lock = true;
+            g_input.alpha_lock = false;
+        }
         goto done;
     }
     if (edge_down(kb_KeyAlpha)) {
+        g_input.hold_key = 0;
         g_input.alpha_lock = !g_input.alpha_lock;
         if (g_input.alpha_lock) g_input.second_lock = false;
         goto done;
@@ -136,6 +150,9 @@ void input_pump(void) {
             g_input.second_lock = false;
             ev.kind = ACT_KEY_UNDO;
         } else {
+            keep_hold = true;
+            g_input.hold_key = kb_KeyDel;
+            g_input.hold_next_tick = timer_Get(1) + HOLD_DELAY_TICKS;
             ev.kind = ACT_KEY_DEL;
         }
         goto done;
@@ -171,7 +188,7 @@ void input_pump(void) {
         goto done;
     }
 
-    /* D-pad: strictly press-only (no hold-to-repeat) */
+    /* D-pad: initial press + timer-gated auto-repeat after hold delay */
     static const struct { kb_lkey_t key; InputActionKind act; InputActionKind act2nd; } dpad[4] = {
         { kb_KeyUp,    ACT_UP,    ACT_UP },
         { kb_KeyDown,  ACT_DOWN,  ACT_DOWN },
@@ -184,6 +201,9 @@ void input_pump(void) {
                 g_input.second_lock = false;
                 ev.kind = dpad[i].act2nd;
             } else {
+                keep_hold = true;
+                g_input.hold_key = dpad[i].key;
+                g_input.hold_next_tick = timer_Get(1) + HOLD_DELAY_TICKS;
                 ev.kind = dpad[i].act;
             }
             goto done;
@@ -192,17 +212,28 @@ void input_pump(void) {
 
     /* Special [2nd] math bindings matching TI-84 faceplate */
     if (g_input.second_lock) {
-        if (edge_down(kb_KeySquare))   { g_input.second_lock = false; ev.kind = ACT_STR; ev.str = "sqrt("; goto done; }
-        if (edge_down(kb_KeyPower))    { g_input.second_lock = false; ev.kind = ACT_STR; ev.str = "pi";    goto done; }
-        if (edge_down(kb_KeyLn))       { g_input.second_lock = false; ev.kind = ACT_STR; ev.str = "e^(";   goto done; }
-        if (edge_down(kb_KeyLog))      { g_input.second_lock = false; ev.kind = ACT_STR; ev.str = "10^(";  goto done; }
-        if (edge_down(kb_KeySin))      { g_input.second_lock = false; ev.kind = ACT_STR; ev.str = "asin("; goto done; }
-        if (edge_down(kb_KeyCos))      { g_input.second_lock = false; ev.kind = ACT_STR; ev.str = "acos("; goto done; }
-        if (edge_down(kb_KeyTan))      { g_input.second_lock = false; ev.kind = ACT_STR; ev.str = "atan("; goto done; }
-        if (edge_down(kb_KeyGraphVar)) { g_input.second_lock = false; ev.kind = ACT_CHAR; ev.ch = 'y';     goto done; }
-        if (edge_down(kb_KeyDiv))      { g_input.second_lock = false; ev.kind = ACT_CHAR; ev.ch = 'e';     goto done; }
-        if (edge_down(kb_KeyLParen))   { g_input.second_lock = false; ev.kind = ACT_CHAR; ev.ch = '|';     goto done; }
-        if (edge_down(kb_KeyRParen))   { g_input.second_lock = false; ev.kind = ACT_CHAR; ev.ch = '|';     goto done; }
+        static const struct { kb_lkey_t key; char ch; const char *str; } k_2nd_map[11] = {
+            { kb_KeySquare,   0,   "sqrt(" },
+            { kb_KeyPower,    0,   "pi"    },
+            { kb_KeyLn,       0,   "e^("   },
+            { kb_KeyLog,      0,   "10^("  },
+            { kb_KeySin,      0,   "asin(" },
+            { kb_KeyCos,      0,   "acos(" },
+            { kb_KeyTan,      0,   "atan(" },
+            { kb_KeyGraphVar, 'y', NULL    },
+            { kb_KeyDiv,      'e', NULL    },
+            { kb_KeyLParen,   '|', NULL    },
+            { kb_KeyRParen,   '|', NULL    },
+        };
+        for (size_t i = 0; i < 11; i++) {
+            if (edge_down(k_2nd_map[i].key)) {
+                g_input.second_lock = false;
+                ev.kind = k_2nd_map[i].str ? ACT_STR : ACT_CHAR;
+                ev.str = k_2nd_map[i].str;
+                ev.ch = k_2nd_map[i].ch;
+                goto done;
+            }
+        }
     }
 
     /* [math] / [vars] popups when not in alpha mode */
@@ -234,9 +265,41 @@ void input_pump(void) {
         }
     }
 
+    /* Hold auto-repeat after delay */
+    if (g_input.hold_key != 0) {
+        if (is_down(g_input.hold_key)) {
+            if ((int32_t)(timer_Get(1) - g_input.hold_next_tick) >= 0) {
+                g_input.hold_next_tick = timer_Get(1) + HOLD_REPEAT_TICKS;
+                static const struct { kb_lkey_t key; InputActionKind act; } k_rep[5] = {
+                    { kb_KeyUp,    ACT_UP },
+                    { kb_KeyDown,  ACT_DOWN },
+                    { kb_KeyLeft,  ACT_LEFT },
+                    { kb_KeyRight, ACT_RIGHT },
+                    { kb_KeyDel,   ACT_KEY_DEL },
+                };
+                for (int i = 0; i < 5; i++) {
+                    if (g_input.hold_key == k_rep[i].key) {
+                        ev.kind = k_rep[i].act;
+                        keep_hold = true;
+                        break;
+                    }
+                }
+            }
+        } else {
+            g_input.hold_key = 0;
+        }
+    }
+
 done:
+    if (ev.kind != ACT_NONE && !keep_hold) {
+        g_input.hold_key = 0;
+    }
     save_prev_keys();
     queue_push(ev);
+}
+
+InputActionKind input_peek_kind(void) {
+    return (g_input.q_head != g_input.q_tail) ? g_input.queue[g_input.q_head].kind : ACT_NONE;
 }
 
 InputEvent input_poll(void) {

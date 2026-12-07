@@ -1,7 +1,6 @@
 	.assume	adl=1
 
 	.section	.text,"ax",@progbits
-	.global	_asm_hline_dashed
 	.global	_asm_vline_dashed
 	.global	_asm_stipple_vspan
 	.global	_asm_thick_vseg
@@ -14,100 +13,6 @@
 	ld	l, 160
 	mlt	hl			; HL = y * 160 (HLU = 0)
 	add	hl, hl			; HL = y * 320 (24-bit)
-	ret
-
-;-----------------------------------------------------------------------
-; void asm_hline_dashed(uint8_t *vbuf, int x1, int x2, int y, uint8_t color, uint8_t dash_mask)
-; Args: ix+6=vbuf, ix+9=x1, ix+12=x2, ix+15=y, ix+18=color, ix+21=dash_mask
-;-----------------------------------------------------------------------
-_asm_hline_dashed:
-	push	ix
-	ld	ix, 0
-	add	ix, sp
-
-	; Check 0 <= y < 240
-	ld	hl, (ix + 15)
-	ld	de, 240
-	or	a, a
-	sbc	hl, de
-	jr	nc, .L_hl_done		; unsigned >= 240 or < 0
-
-	; Ensure x1 <= x2
-	ld	hl, (ix + 9)		; x1
-	ld	de, (ix + 12)		; x2
-	or	a, a
-	sbc	hl, de
-	jr	c, .L_hl_ordered
-	jr	z, .L_hl_ordered
-	; swap x1, x2
-	ld	hl, (ix + 12)
-	ld	de, (ix + 9)
-	ld	(ix + 9), hl
-	ld	(ix + 12), de
-.L_hl_ordered:
-	; Clamp x1 >= 0
-	ld	hl, (ix + 9)
-	bit	7, (ix + 11)		; negative?
-	jr	z, .L_hl_x1_ok
-	ld	hl, 0
-	ld	(ix + 9), hl
-.L_hl_x1_ok:
-	; Clamp x2 <= 319
-	ld	hl, (ix + 12)
-	bit	7, (ix + 14)
-	jr	nz, .L_hl_done
-	ld	de, 319
-	or	a, a
-	sbc	hl, de
-	jr	c, .L_hl_x2_ok
-	jr	z, .L_hl_x2_ok
-	ld	(ix + 12), de
-.L_hl_x2_ok:
-	; Check count = x2 - x1 + 1 > 0
-	ld	hl, (ix + 12)
-	ld	de, (ix + 9)
-	or	a, a
-	sbc	hl, de
-	jr	c, .L_hl_done
-	inc	hl
-	push	hl			; save count on stack
-
-	; Compute ptr = vbuf + y*320 + x1
-	ld	a, (ix + 15)
-	call	.L_mul_y320
-	ld	de, (ix + 6)		; vbuf
-	add	hl, de
-	ld	de, (ix + 9)		; x1
-	add	hl, de
-
-	pop	bc			; BC = pixel count
-	ld	a, (ix + 9)		; x1 low byte
-	and	a, 7
-	ld	e, a			; bit index 0..7
-	ld	d, (ix + 21)		; dash_mask
-	; Build rotated mask so bit 0 corresponds to x1 & 7
-	ld	a, d
-	jr	z, .L_hl_mask_ready
-.L_hl_rot:
-	rrca
-	dec	e
-	jr	nz, .L_hl_rot
-.L_hl_mask_ready:
-	ld	d, a
-	ld	e, (ix + 18)		; color
-.L_hl_loop:
-	rrc	d
-	jr	nc, .L_hl_skip
-	ld	(hl), e
-.L_hl_skip:
-	inc	hl
-	dec	bc
-	ld	a, b
-	or	a, c
-	jr	nz, .L_hl_loop
-
-.L_hl_done:
-	pop	ix
 	ret
 
 ;-----------------------------------------------------------------------

@@ -71,6 +71,23 @@ static void draw_toolbar_btn(int x, int y, int w, int h, bool selected, bool ena
     }
 }
 
+__attribute__((noinline))
+static void draw_edit_pill(int x, int w, uint8_t col, bool sel, const char *txt, int tx) {
+    gfx_SetColor(col);
+    gfx_FillRectangle_NoClip(x, HEADER_H + 2, w, 13);
+    if (sel) {
+        gfx_SetColor(COL_TEXT);
+        gfx_Rectangle_NoClip(x - 1, HEADER_H + 1, w + 2, 15);
+    }
+    font6_draw_str(txt, tx, HEADER_H + 6, COL_PURE_WHITE);
+}
+
+__attribute__((noinline))
+static void draw_float_btn(int x, int y, const gfx_rletsprite_t *ic) {
+    ui_fill_box(x, y, 15, 15, COL_TOOLBAR_MID, COL_BORDER);
+    gfx_RLETSprite_NoClip(ic, x + 2, y + 2);
+}
+
 void ui_chrome_draw_sidebar(void) {
     if (g_app.sidebar_collapsed) return;
 
@@ -98,24 +115,12 @@ void ui_chrome_draw_sidebar(void) {
         draw_toolbar_btn(104, HEADER_H + 2, 16, 14, tb_focus && g_app.toolbar_idx == 4, true, ic_hide);
     } else {
         /* Edit Mode: Red Delete All, Undo, Redo, Blue Done */
-        gfx_SetColor(COL_CURVE_RED);
-        gfx_FillRectangle_NoClip(3, HEADER_H + 2, 42, 13);
-        if (tb_focus && g_app.toolbar_idx == 0) {
-            gfx_SetColor(COL_TEXT);
-            gfx_Rectangle_NoClip(2, HEADER_H + 1, 44, 15);
-        }
-        font6_draw_str("Delete All", 5, HEADER_H + 6, COL_PURE_WHITE);
+        draw_edit_pill(3, 42, COL_CURVE_RED, tb_focus && g_app.toolbar_idx == 0, "Delete All", 5);
 
         draw_toolbar_btn(48, HEADER_H + 2, 14, 14, tb_focus && g_app.toolbar_idx == 1, g_app.undo_count > 0, ic_undo);
         draw_toolbar_btn(64, HEADER_H + 2, 14, 14, tb_focus && g_app.toolbar_idx == 2, g_app.redo_count > 0, ic_redo);
 
-        gfx_SetColor(COL_FOCUS_BLUE);
-        gfx_FillRectangle_NoClip(88, HEADER_H + 2, 32, 13);
-        if (tb_focus && g_app.toolbar_idx == 3) {
-            gfx_SetColor(COL_TEXT);
-            gfx_Rectangle_NoClip(87, HEADER_H + 1, 34, 15);
-        }
-        font6_draw_str("Done", 95, HEADER_H + 6, COL_PURE_WHITE);
+        draw_edit_pill(88, 32, COL_FOCUS_BLUE, tb_focus && g_app.toolbar_idx == 3, "Done", 95);
     }
 
     /* Expression rows */
@@ -146,8 +151,7 @@ void ui_chrome_draw_graph_buttons(void) {
 
     /* Expand >> button on top-left when sidebar is collapsed */
     if (g_app.sidebar_collapsed) {
-        ui_fill_box(4, HEADER_H + 4, 15, 15, COL_TOOLBAR_MID, COL_BORDER);
-        gfx_RLETSprite_NoClip(ic_show, 6, HEADER_H + 6);
+        draw_float_btn(4, HEADER_H + 4, ic_show);
     }
 
     /* Top-right floating buttons: Wrench, Zoom +/-, and optional Home */
@@ -155,8 +159,7 @@ void ui_chrome_draw_graph_buttons(void) {
     int by = HEADER_H + 4;
 
     /* Wrench */
-    ui_fill_box(bx, by, 15, 15, COL_TOOLBAR_MID, COL_BORDER);
-    gfx_RLETSprite_NoClip(ic_wrench, bx + 2, by + 2);
+    draw_float_btn(bx, by, ic_wrench);
 
     /* Joined Zoom + / - */
     by += 19;
@@ -167,8 +170,6 @@ void ui_chrome_draw_graph_buttons(void) {
 
     /* Home button (only when panned or zoomed away from default) */
     if (!app_viewport_is_default()) {
-        by += 34;
-        ui_fill_box(bx, by, 15, 15, COL_TOOLBAR_MID, COL_BORDER);
-        gfx_RLETSprite_NoClip(ic_home, bx + 2, by + 2);
+        draw_float_btn(bx, by + 34, ic_home);
     }
 }

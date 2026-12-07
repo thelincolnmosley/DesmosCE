@@ -1,4 +1,5 @@
 #include "ui_expr.h"
+#include "ui_chrome.h"
 #include "font.h"
 #include "pretty_print.h"
 #include "../math/eval.h"
@@ -207,13 +208,13 @@ void ui_expr_draw_list(void) {
 
             /* Inline evaluation / rational fraction / slider / add-slider / error strip */
             if (e->type == EXPR_EVAL && e->eval_valid) {
-                char rbuf[24];
+                static char rbuf[24];
                 if (e->show_fraction && e->frac_valid) {
-                    char fb[20];
+                    static char fb[20];
                     fmt_frac(e->frac_num, e->frac_den, fb, sizeof(fb));
                     fmt_str2("= ", fb, rbuf, sizeof(rbuf));
                 } else {
-                    char nbuf[18];
+                    static char nbuf[18];
                     eval_format_num(e->eval_val, nbuf, sizeof(nbuf), 5);
                     fmt_str2("= ", nbuf, rbuf, sizeof(rbuf));
                 }
@@ -221,10 +222,9 @@ void ui_expr_draw_list(void) {
                 int rx = SIDEBAR_W - rw - 5;
                 if (e->frac_valid) {
                     /* Subtle clickable/toggleable badge */
-                    gfx_SetColor(e->show_fraction ? COL_SOFT_BLUE : COL_TOOLBAR_LT);
-                    gfx_FillRectangle(rx - 3, strip_y, rw + 5, 9);
-                    gfx_SetColor(e->show_fraction ? COL_FOCUS_BLUE : COL_BORDER);
-                    gfx_Rectangle(rx - 3, strip_y, rw + 5, 9);
+                    ui_fill_box(rx - 3, strip_y, rw + 5, 9,
+                                e->show_fraction ? COL_SOFT_BLUE : COL_TOOLBAR_LT,
+                                e->show_fraction ? COL_FOCUS_BLUE : COL_BORDER);
                 }
                 font6_draw_str(rbuf, rx, strip_y + 2, e->show_fraction ? COL_FOCUS_BLUE : COL_TEXT);
             } else if (e->type == EXPR_SLIDER) {
@@ -252,14 +252,11 @@ void ui_expr_draw_list(void) {
                     gfx_SetPixel(kx, ty);
                 }
             } else if (e->undefined_var && e->undef_name) {
-                char pbuf[20];
+                static char pbuf[20];
                 char chs[2] = { e->undef_name, '\0' };
                 fmt_str2("add slider: ", chs, pbuf, sizeof(pbuf));
                 int pw = font6_str_width(pbuf);
-                gfx_SetColor(COL_SOFT_BLUE);
-                gfx_FillRectangle(GUTTER_W + 4, strip_y, pw + 6, 9);
-                gfx_SetColor(COL_FOCUS_BLUE);
-                gfx_Rectangle(GUTTER_W + 4, strip_y, pw + 6, 9);
+                ui_fill_box(GUTTER_W + 4, strip_y, pw + 6, 9, COL_SOFT_BLUE, COL_FOCUS_BLUE);
                 font6_draw_str(pbuf, GUTTER_W + 7, strip_y + 2, COL_FOCUS_BLUE);
             } else if (e->type == EXPR_ERROR && e->len > 0) {
                 font6_draw_str(e->error_msg, GUTTER_W + 4, strip_y + 2, COL_ERROR_RED);

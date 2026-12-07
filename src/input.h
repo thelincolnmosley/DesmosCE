@@ -47,6 +47,8 @@ typedef struct {
     bool second_lock;
     bool alpha_lock;
     uint8_t prev_data[8];
+    kb_lkey_t hold_key;
+    uint32_t hold_next_tick;
     InputEvent queue[INPUT_QUEUE_CAP];
     uint8_t q_head;
     uint8_t q_tail;
@@ -58,6 +60,7 @@ void input_init(void);
 void input_wait_release(void);
 void input_pump(void);
 InputEvent input_poll(void);
+InputActionKind input_peek_kind(void);
 bool input_dpad_held(void);
 
 #endif /* INPUT_H */

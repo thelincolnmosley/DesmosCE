@@ -11,13 +11,28 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ROM_PATH = Path(os.environ.get("CEMU_ROM", str(ROOT / "tools" / "ti84ce.rom")))
+def resolve_rom() -> Path:
+    candidates = [
+        os.environ.get("CEMU_ROM", ""),
+        os.environ.get("TI84CE_ROM", ""),
+        str(ROOT / "tools" / "ti84ce.rom"),
+    ]
+    for c in candidates:
+        if c and Path(c).is_file():
+            return Path(c)
+    return Path("")
+
+
+ROM_PATH = resolve_rom()
 CEMU_EXE = Path(os.environ.get("CEMU_EXE", r"C:\CEmu\CEmu.exe"))
 CLIBS_8XG = ROOT / "tools" / "clibs.8xg"
 DESMOS_8XP = ROOT / "bin" / "DESMOS.8xp"
 
 
 def run_and_screenshot(seq: list[str], out_png: Path, delay_ms: int = 500) -> int:
+    if not ROM_PATH or not ROM_PATH.is_file():
+        print("ERROR: TI-84 Plus CE ROM not found. Set CEMU_ROM or TI84CE_ROM.")
+        return 1
     out_png.parent.mkdir(parents=True, exist_ok=True)
     if out_png.exists():
         out_png.unlink()

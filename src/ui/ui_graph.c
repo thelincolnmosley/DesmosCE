@@ -34,7 +34,7 @@ __attribute__((noinline))
 static void draw_tick_labels(float vmin, float vmax, float step, float scale,
                              int g0, int g1, int fixed_axis_pos, bool axis_vis,
                              int ortho0, int ortho1, bool is_y) {
-    char buf[16];
+    static char buf[16];
     int label_y = 0;
     if (!is_y) {
         label_y = axis_vis ? (fixed_axis_pos + 3)
@@ -43,23 +43,28 @@ static void draw_tick_labels(float vmin, float vmax, float step, float scale,
     }
 
     float start = floorf(vmin / step) * step;
-    for (float v = start; v <= vmax + step * 0.5f; v += step) {
+    float pf = is_y
+        ? ((float)(g1 - 1) - (start - vmin) * scale)
+        : ((float)g0 + (start - vmin) * scale);
+    float dp = is_y ? (-step * scale) : (step * scale);
+    float v = start;
+    int n = (int)((vmax - start) / step) + 2;
+    for (int i = 0; i < n; i++, v += step, pf += dp) {
         if (fabsf(v) < step * 1e-3f) continue; /* origin '0' drawn once */
         fmt_tick(v, step, buf, sizeof(buf));
         int tw = font6_str_width(buf);
         int lx, ly;
         bool vis;
+        int p = (int)(pf + (pf >= 0.0f ? 0.5f : -0.5f));
         if (!is_y) {
-            int px = g0 + (int)roundf((v - vmin) * scale);
-            lx = px - tw / 2;
+            lx = p - tw / 2;
             ly = label_y;
             vis = (lx >= g0 + 1 && lx + tw < g1 - 1);
         } else {
-            int py = g1 - 1 - (int)roundf((v - vmin) * scale);
             lx = axis_vis ? (fixed_axis_pos - tw - 3)
                           : (fixed_axis_pos < ortho0 ? ortho0 + 2 : ortho1 - tw - 3);
             if (lx < ortho0 + 1) lx = fixed_axis_pos + 3;
-            ly = py - 3;
+            ly = p - 3;
             vis = (ly >= g0 + 1 && ly + 6 < g1 - 1);
         }
         if (vis) {
@@ -92,6 +97,12 @@ static void draw_grid_lines(float vmin, float vmax, float step, float scale,
     }
 }
 
+__attribute__((noinline))
+static void draw_arrowhead(int x, int y, int sx, int sy, bool horiz) {
+    gfx_Line(x, y, x + sx, y + sy);
+    gfx_Line(x, y, x + (horiz ? sx : -sx), y + (horiz ? -sy : sy));
+}
+
 void ui_graph_draw(void) {
     static float s_last_xr = 0.0f, s_last_xstep = 0.0f;
     static float s_last_yr = 0.0f, s_last_ystep = 0.0f;
@@ -122,8 +133,8 @@ void ui_graph_draw(void) {
     float xstep = (g_app.cfg.x_step > 0.0f) ? g_app.cfg.x_step : nice_step_cached(xr, gw / 40, &s_last_xr, &s_last_xstep);
     float ystep = (g_app.cfg.y_step > 0.0f) ? g_app.cfg.y_step : nice_step_cached(yr, gh / 38, &s_last_yr, &s_last_ystep);
 
-    /* 1. Minor gridlines (4 subdivisions per major square, matching Desmos Ohio) */
-    if (g_app.cfg.show_grid && g_app.cfg.show_minor) {
+    /* 1. Minor gridlines (skipped during fast pan preview) */
+    if (g_app.cfg.show_grid && g_app.cfg.show_minor && !g_app.pan_fast) {
         draw_grid_lines(xmin, xmax, xstep * 0.25f, x_scale, gx, gx + gw, gy, gh, COL_MINOR_GRID, false);
         draw_grid_lines(ymin, ymax, ystep * 0.25f, y_scale, gy, gy + gh, gx, gw, COL_MINOR_GRID, true);
     }
@@ -144,20 +155,15 @@ void ui_graph_draw(void) {
     if (x_axis_vis) {
         gfx_HorizLine_NoClip(gx, ay, gw);
         if (g_app.cfg.show_arrows) {
-            /* Left/right arrowheads */
-            gfx_Line(gx, ay, gx + 4, ay - 3);
-            gfx_Line(gx, ay, gx + 4, ay + 3);
-            gfx_Line(gx + gw - 1, ay, gx + gw - 5, ay - 3);
-            gfx_Line(gx + gw - 1, ay, gx + gw - 5, ay + 3);
+            draw_arrowhead(gx, ay, 4, 3, true);
+            draw_arrowhead(gx + gw - 1, ay, -4, 3, true);
         }
     }
     if (y_axis_vis) {
         gfx_VertLine_NoClip(ax, gy, gh);
         if (g_app.cfg.show_arrows) {
-            gfx_Line(ax, gy, ax - 3, gy + 4);
-            gfx_Line(ax, gy, ax + 3, gy + 4);
-            gfx_Line(ax, gy + gh - 1, ax - 3, gy + gh - 5);
-            gfx_Line(ax, gy + gh - 1, ax + 3, gy + gh - 5);
+            draw_arrowhead(ax, gy, 3, 4, false);
+            draw_arrowhead(ax, gy + gh - 1, 3, -4, false);
         }
     }
 

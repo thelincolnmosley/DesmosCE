@@ -10,6 +10,14 @@
 #include <string.h>
 
 __attribute__((noinline))
+static void ui_hilite(int x, int y, int w, int h, bool sel) {
+    if (sel) {
+        gfx_SetColor(COL_SOFT_BLUE);
+        gfx_FillRectangle_NoClip(x, y, w, h);
+    }
+}
+
+__attribute__((noinline))
 static void draw_box_shadow(int x, int y, int w, int h) {
     gfx_SetColor(COL_SHADOW);
     gfx_FillRectangle_NoClip(x + 2, y + 2, w, h);
@@ -41,17 +49,17 @@ static void draw_help_card(void) {
         "[2nd]+[del]", "[2nd]+[ent]", "[mode]",      "[2nd]+[mode]"
     };
     static const char *const desc[] = {
-        "Focus Expression List (2nd: Color/Hide)",
-        "Graph Settings Wrench (Deg/Rad, Grid)",
-        "Zoom In / Out / Default Home",
-        "Trace Curve & Snap Points of Interest",
-        "Pan Graph (press again to hide list)",
-        "Type = & cycle < > <= >= (2nd: a/b)",
-        "Ohio Functions Drawer (trig, log, etc.)",
-        "Symbol & Alphabetical ABC Picker",
+        "Expression List (2nd: Color/Hide)",
+        "Graph Settings (Deg/Rad, Grid)",
+        "Zoom In / Out / Home / 1:1",
+        "Trace Curve & Snap Key Points",
+        "Pan Graph (again: hide list)",
+        "Type = & cycle relops (2nd: a/b)",
+        "Ohio Functions Drawer",
+        "Symbol & ABC Picker",
         "Undo last edit",
         "Redo edit",
-        "Toggle this Quick-Controls card",
+        "Toggle this help card",
         "Quit DesmosCE cleanly"
     };
 
@@ -76,10 +84,7 @@ static void draw_add_popup(void) {
     static const char *const labels[2] = { "f(x)  Expression", "#     Table" };
     for (int i = 0; i < 2; i++) {
         int iy = y + 3 + i * 18;
-        if (g_app.popup_sel == i) {
-            gfx_SetColor(COL_SOFT_BLUE);
-            gfx_FillRectangle_NoClip(x + 2, iy, w - 4, 16);
-        }
+        ui_hilite(x + 2, iy, w - 4, 16, g_app.popup_sel == i);
         font_draw_str(labels[i], x + 7, iy + 4, (g_app.popup_sel == i) ? COL_FOCUS_BLUE : COL_TEXT, false);
     }
 }
@@ -107,10 +112,7 @@ static void draw_color_popup(void) {
     }
 
     int vy = y + 35;
-    if (g_app.popup_sel == 6) {
-        gfx_SetColor(COL_SOFT_BLUE);
-        gfx_FillRectangle_NoClip(x + 4, vy, w - 8, 16);
-    }
+    ui_hilite(x + 4, vy, w - 8, 16, g_app.popup_sel == 6);
     font6_draw_str(e->visible ? "Hide Graph (Enter)" : "Show Graph (Enter)",
                    x + 10, vy + 5, (g_app.popup_sel == 6) ? COL_FOCUS_BLUE : COL_TEXT);
 }
@@ -147,10 +149,7 @@ static void draw_wrench_popup(void) {
     int ry = y + 20;
     for (int i = 0; i < 5; i++) {
         bool sel = (g_app.popup_sel == i);
-        if (sel) {
-            gfx_SetColor(COL_SOFT_BLUE);
-            gfx_FillRectangle_NoClip(x + 4, ry - 1, w - 8, 12);
-        }
+        ui_hilite(x + 4, ry - 1, w - 8, 12, sel);
         ui_fill_box(x + 8, ry + 1, 8, 8, chk_vals[i] ? COL_FOCUS_BLUE : COL_BG,
                     chk_vals[i] ? COL_FOCUS_BLUE : COL_BORDER);
         if (chk_vals[i]) {
@@ -172,10 +171,7 @@ static void draw_wrench_popup(void) {
     for (int i = 0; i < 6; i++) {
         uint8_t idx = (uint8_t)(5 + i);
         bool sel = (g_app.popup_sel == idx);
-        if (sel) {
-            gfx_SetColor(COL_SOFT_BLUE);
-            gfx_FillRectangle_NoClip(x + 4, ry - 1, w - 8, 13);
-        }
+        ui_hilite(x + 4, ry - 1, w - 8, 13, sel);
         font6_draw_str(num_names[i], x + 8, ry + 2, sel ? COL_FOCUS_BLUE : COL_TEXT);
 
         const int bx = x + 58, bw = 84;
@@ -194,10 +190,7 @@ static void draw_wrench_popup(void) {
     }
 
     ry += 3;
-    if (g_app.popup_sel == 11) {
-        gfx_SetColor(COL_SOFT_BLUE);
-        gfx_FillRectangle_NoClip(x + 4, ry - 2, w - 8, 17);
-    }
+    ui_hilite(x + 4, ry - 2, w - 8, 17, g_app.popup_sel == 11);
     const int sw = 68, sx = x + 8;
     bool deg = g_app.cfg.angle_degrees;
     ui_fill_box(sx, ry, sw, 13, !deg ? COL_FOCUS_BLUE : COL_TOOLBAR_MID, COL_BORDER);
@@ -215,10 +208,7 @@ static void draw_zoom_popup(void) {
     };
     for (int i = 0; i < 4; i++) {
         int iy = y + 4 + i * 15;
-        if (g_app.popup_sel == i) {
-            gfx_SetColor(COL_SOFT_BLUE);
-            gfx_FillRectangle_NoClip(x + 3, iy, w - 6, 14);
-        }
+        ui_hilite(x + 3, iy, w - 6, 14, g_app.popup_sel == i);
         font6_draw_str(items[i], x + 8, iy + 4, (g_app.popup_sel == i) ? COL_FOCUS_BLUE : COL_TEXT);
     }
 }
@@ -226,11 +216,11 @@ static void draw_zoom_popup(void) {
 typedef struct { const char *label; const char *ins; } FuncItem;
 static const char *const k_func_tabs[4] = { "Trig", "Hyperb", "Log/Rt", "NumTh" };
 static const uint8_t k_func_counts[4] = { 6, 3, 6, 9 };
-static const FuncItem k_func_items[4][9] = {
-    { {"sin","sin("}, {"cos","cos("}, {"tan","tan("}, {"asin","asin("}, {"acos","acos("}, {"atan","atan("} },
-    { {"sinh","sinh("}, {"cosh","cosh("}, {"tanh","tanh("} },
-    { {"exp","exp("}, {"ln","ln("}, {"log","log("}, {"sqrt","sqrt("}, {"nthRoot","nthRoot("}, {"abs","abs("} },
-    { {"lcm","lcm("}, {"gcd","gcd("}, {"mod","mod("}, {"ceil","ceil("}, {"floor","floor("}, {"round","round("}, {"sign","sign("}, {"nPr","nPr("}, {"nCr","nCr("} }
+static const char *const k_func_names[4][9] = {
+    { "sin", "cos", "tan", "asin", "acos", "atan" },
+    { "sinh", "cosh", "tanh" },
+    { "exp", "ln", "log", "sqrt", "nthRoot", "abs" },
+    { "lcm", "gcd", "mod", "ceil", "floor", "round", "sign", "nPr", "nCr" }
 };
 
 __attribute__((noinline))
@@ -252,7 +242,7 @@ static void draw_funcs_popup(void) {
     uint8_t cnt = k_func_counts[g_app.popup_tab];
     for (uint8_t i = 0; i < cnt; i++) {
         ui_btn_cell(x + 8 + (i % 3) * 68, y + 25 + (i / 3) * 24, 62, 19,
-                    k_func_items[g_app.popup_tab][i].label, g_app.popup_sel == i);
+                    k_func_names[g_app.popup_tab][i], g_app.popup_sel == i);
     }
     font6_draw_str("D-pad pick  [enter] insert  [math] tab", x + 10, y + h - 12, COL_MUTED);
 }
@@ -355,11 +345,14 @@ static void wrench_handle_event(InputEvent ev) {
         g_app.cfg.angle_degrees = !g_app.cfg.angle_degrees;
         app_compile_all();
     } else if (ev.kind == ACT_KEY_ENTER) {
-        if (g_app.popup_sel == 0) { g_app.cfg.show_grid = !g_app.cfg.show_grid; g_app.dirty_graph = true; }
-        else if (g_app.popup_sel == 1) { g_app.cfg.show_minor = !g_app.cfg.show_minor; g_app.dirty_graph = true; }
-        else if (g_app.popup_sel == 2) { g_app.cfg.show_axis_nums = !g_app.cfg.show_axis_nums; g_app.dirty_graph = true; }
-        else if (g_app.popup_sel == 3) { g_app.cfg.show_arrows = !g_app.cfg.show_arrows; g_app.dirty_graph = true; }
-        else if (g_app.popup_sel == 4) {
+        if (g_app.popup_sel < 4) {
+            bool *const flags[4] = {
+                &g_app.cfg.show_grid, &g_app.cfg.show_minor,
+                &g_app.cfg.show_axis_nums, &g_app.cfg.show_arrows
+            };
+            *flags[g_app.popup_sel] = !*flags[g_app.popup_sel];
+            g_app.dirty_graph = true;
+        } else if (g_app.popup_sel == 4) {
             g_app.cfg.reverse_contrast = !g_app.cfg.reverse_contrast;
             palette_apply(g_app.cfg.reverse_contrast);
             g_app.dirty_graph = true;
@@ -411,10 +404,11 @@ bool ui_popups_handle_event(InputEvent ev) {
             if (g_app.popup_sel < 6) { e->color_idx = g_app.popup_sel; e->visible = true; }
             else e->visible = !e->visible;
             g_app.dirty_graph = true;
+            g_app.dirty_sidebar = true;
             poi_compute_for_active();
-            g_app.focus = FOCUS_LIST;
+            g_app.focus = e->is_table ? FOCUS_TABLE : FOCUS_LIST;
         } else if (ev.kind == ACT_KEY_CLEAR || ev.kind == ACT_KEY_YEQ || ev.kind == ACT_COLOR_MENU) {
-            g_app.focus = FOCUS_LIST;
+            g_app.focus = e->is_table ? FOCUS_TABLE : FOCUS_LIST;
         }
         return true;
     }
@@ -464,10 +458,11 @@ bool ui_popups_handle_event(InputEvent ev) {
             if (g_app.popup_sel + cols < cnt) g_app.popup_sel += cols;
         } else if (ev.kind == ACT_KEY_ENTER) {
             if (is_fn) {
-                const char *ins = k_func_items[g_app.popup_tab][g_app.popup_sel].ins;
+                char fbuf[12];
+                fmt_str2(k_func_names[g_app.popup_tab][g_app.popup_sel], "(", fbuf, sizeof(fbuf));
                 g_app.sidebar_collapsed = false;
                 g_app.focus = FOCUS_LIST;
-                app_insert_str(ins);
+                app_insert_str(fbuf);
             } else if (g_app.popup_tab == 0) {
                 const char *ins = k_sym_items[g_app.popup_sel].ins;
                 if (strcmp(ins, "@TBL") == 0) {

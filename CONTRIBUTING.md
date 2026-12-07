@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping! Please read [AGENTS.md](AGENTS.md) first; it lists the build steps and the hard limits (binary size, no printf, press-only input).
+Thanks for helping! Please read [AGENTS.md](AGENTS.md) first; it lists the build steps and the hard limits (binary size, no printf, timer-gated input).
 
 1. Fork and branch from `main`.
 2. Build with `make` and keep **0 warnings**.

@@ -81,6 +81,7 @@ static const struct { const char *name; uint8_t id; } k_f1[] = {
     { "floor",  F1_FLOOR },
     { "round",  F1_ROUND },
     { "sign",   F1_SIGN },
+    { "abs",    F1_ABS },
 };
 
 static const struct { const char *name; uint8_t id; } k_f2[] = {
@@ -92,24 +93,32 @@ static const struct { const char *name; uint8_t id; } k_f2[] = {
     { "nCr",     F2_NCR },
 };
 
-static const char *const k_ohio_disabled[] = {
-    "csc", "sec", "cot", "acsc", "asec", "acot",
-    "arccsc", "arcsec", "arccot",
-    "csch", "sech", "coth",
-    "normaldist", "tdist", "chisqdist", "uniformdist",
-    "binomialdist", "poissondist", "random",
-    "mad", "cov", "covp", "distance", "midpoint",
-    "ztest", "ttest"
-};
+static const char k_ohio_disabled[] =
+    "csc\0sec\0cot\0acsc\0asec\0acot\0"
+    "arccsc\0arcsec\0arccot\0csch\0sech\0coth\0"
+    "normaldist\0tdist\0chisqdist\0uniformdist\0"
+    "binomialdist\0poissondist\0random\0"
+    "mad\0cov\0covp\0distance\0midpoint\0ztest\0ttest";
 
 static void parse_expr(ParseCtx *ctx);
+
+__attribute__((noinline))
+static void consume_delim(ParseCtx *ctx, char close_ch, const char *err_msg) {
+    skip_ws(ctx);
+    if (*ctx->p == close_ch) {
+        ctx->p++;
+    } else if (*ctx->p != '\0' && *ctx->p != '}' && !ctx->err) {
+        set_err(ctx, err_msg);
+    }
+}
 
 static bool next_starts_implicit_factor(ParseCtx *ctx) {
     skip_ws(ctx);
     char c = *ctx->p;
-    return isdigit((unsigned char)c) || c == '.' || c == '(' || isalpha((unsigned char)c);
+    return isdigit((unsigned char)c) || c == '.' || c == '(' || c == '{' || isalpha((unsigned char)c);
 }
 
+__attribute__((noinline))
 static void parse_primary(ParseCtx *ctx) {
     skip_ws(ctx);
     if (ctx->err) return;
@@ -130,25 +139,24 @@ static void parse_primary(ParseCtx *ctx) {
     if (c == '(') {
         ctx->p++;
         parse_expr(ctx);
+        consume_delim(ctx, ')', "Missing )");
+        return;
+    }
+
+    if (c == '{') {
+        ctx->p++;
+        parse_expr(ctx);
         skip_ws(ctx);
-        if (*ctx->p == ')') {
-            ctx->p++;
-        } else if (!ctx->err) {
-            set_err(ctx, "Missing )");
-        }
+        if (*ctx->p == '}') ctx->p++;
+        else if (*ctx->p != '\0' && !ctx->err) set_err(ctx, "Missing }");
         return;
     }
 
     if (c == '|') {
         ctx->p++;
         parse_expr(ctx);
-        skip_ws(ctx);
-        if (*ctx->p == '|') {
-            ctx->p++;
-            emit(ctx, OP_ABS, 0, 0.0f);
-        } else {
-            set_err(ctx, "Missing |");
-        }
+        consume_delim(ctx, '|', "Missing |");
+        emit(ctx, OP_ABS, 0, 0.0f);
         return;
     }
 
@@ -171,34 +179,21 @@ static void parse_primary(ParseCtx *ctx) {
         }
 
         /* Ohio disabled check */
-        for (size_t i = 0; i < sizeof(k_ohio_disabled) / sizeof(k_ohio_disabled[0]); i++) {
-            if (strcmp(id, k_ohio_disabled[i]) == 0) {
+        for (const char *d = k_ohio_disabled; *d; d += strlen(d) + 1) {
+            if (strcmp(id, d) == 0) {
                 set_err(ctx, "Disabled in Ohio");
                 return;
             }
         }
 
-        /* abs(...) */
-        if (strcmp(id, "abs") == 0) {
-            skip_ws(ctx);
-            if (*ctx->p != '(') { set_err(ctx, "Expected ("); return; }
-            ctx->p++;
-            parse_expr(ctx);
-            skip_ws(ctx);
-            if (*ctx->p == ')') ctx->p++; else set_err(ctx, "Missing )");
-            emit(ctx, OP_ABS, 0, 0.0f);
-            return;
-        }
-
-        /* 1-arg Ohio functions */
+        /* 1-arg Ohio functions (including abs) */
         for (size_t i = 0; i < sizeof(k_f1) / sizeof(k_f1[0]); i++) {
             if (strcmp(id, k_f1[i].name) == 0) {
                 skip_ws(ctx);
                 if (*ctx->p != '(') { set_err(ctx, "Expected ("); return; }
                 ctx->p++;
                 parse_expr(ctx);
-                skip_ws(ctx);
-                if (*ctx->p == ')') ctx->p++; else set_err(ctx, "Missing )");
+                consume_delim(ctx, ')', "Missing )");
                 emit(ctx, OP_FUNC1, k_f1[i].id, 0.0f);
                 return;
             }
@@ -215,8 +210,7 @@ static void parse_primary(ParseCtx *ctx) {
                 if (*ctx->p != ',') { set_err(ctx, "Expected ,"); return; }
                 ctx->p++;
                 parse_expr(ctx);
-                skip_ws(ctx);
-                if (*ctx->p == ')') ctx->p++; else set_err(ctx, "Missing )");
+                consume_delim(ctx, ')', "Missing )");
                 emit(ctx, OP_FUNC2, k_f2[i].id, 0.0f);
                 return;
             }
@@ -228,8 +222,7 @@ static void parse_primary(ParseCtx *ctx) {
             if (*ctx->p == '(') {
                 ctx->p++;
                 parse_expr(ctx);
-                skip_ws(ctx);
-                if (*ctx->p == ')') ctx->p++; else set_err(ctx, "Missing )");
+                consume_delim(ctx, ')', "Missing )");
                 emit(ctx, OP_CALL_USER, (uint8_t)id[0], 0.0f);
                 return;
             }
@@ -358,13 +351,13 @@ static void trim_copy(const char *src, size_t len, char *dst, size_t cap) {
     dst[len] = '\0';
 }
 
-/* Find top-level relational operator outside (), || */
+/* Find top-level relational operator outside (), {}, || */
 static const char *find_relop(const char *s, IneqOp *op, int *op_len) {
     int pdepth = 0;
     bool in_abs = false;
     for (const char *p = s; *p; p++) {
-        if (*p == '(') pdepth++;
-        else if (*p == ')' && pdepth > 0) pdepth--;
+        if (*p == '(' || *p == '{') pdepth++;
+        else if ((*p == ')' || *p == '}') && pdepth > 0) pdepth--;
         else if (*p == '|') in_abs = !in_abs;
         else if (pdepth == 0 && !in_abs) {
             if (p[0] == '<' && p[1] == '=') { *op = INEQ_LE; *op_len = 2; return p; }
@@ -375,6 +368,18 @@ static const char *find_relop(const char *s, IneqOp *op, int *op_len) {
         }
     }
     return NULL;
+}
+
+__attribute__((noinline))
+static bool lookup_x_def(float *out_val) {
+    for (int i = 0; i < g_app.expr_count; i++) {
+        const Expr *e = &g_app.exprs[i];
+        if (e->type == EXPR_VERTICAL_X && e->eval_valid) {
+            *out_val = e->eval_val;
+            return true;
+        }
+    }
+    return false;
 }
 
 void parser_prescan_all(void) {
@@ -395,10 +400,14 @@ void parser_prescan_all(void) {
             char lhs[24];
             trim_copy(e->text, (size_t)(rel - e->text), lhs, sizeof(lhs));
             if (strlen(lhs) == 1 && isalpha((unsigned char)lhs[0]) &&
-                lhs[0] != 'x' && lhs[0] != 'y' && lhs[0] != 'e') {
-                /* Tentative slider unless RHS depends on x */
-                e->type = EXPR_SLIDER;
-                e->slider_var = lhs[0];
+                lhs[0] != 'y' && lhs[0] != 'e') {
+                if (lhs[0] == 'x') {
+                    e->type = EXPR_VERTICAL_X;
+                } else {
+                    /* Tentative slider unless RHS depends on x */
+                    e->type = EXPR_SLIDER;
+                    e->slider_var = lhs[0];
+                }
             } else if (strlen(lhs) == 4 && isalpha((unsigned char)lhs[0]) &&
                        lhs[1] == '(' && isalpha((unsigned char)lhs[2]) && lhs[3] == ')') {
                 e->type = EXPR_FUNC_DEF;
@@ -411,6 +420,16 @@ void parser_prescan_all(void) {
             e->type = EXPR_EMPTY;
         }
     }
+}
+
+__attribute__((noinline))
+static bool compile_expr_ops(Expr *e, const char *rhs, char param, bool *ux) {
+    if (!compile_slice(rhs, e->ops, MAX_OPS, param, &e->op_count, ux,
+                       &e->undefined_var, &e->undef_name, e->error_msg)) {
+        e->type = EXPR_ERROR;
+        return false;
+    }
+    return true;
 }
 
 void parser_compile_expr(Expr *e) {
@@ -448,32 +467,26 @@ void parser_compile_expr(Expr *e) {
 
         /* y = f(x) or y < f(x) ... */
         if (strcmp(lhs, "y") == 0) {
-            bool ux = false, ud = false; char uc = 0;
-            if (!compile_slice(rhs, e->ops, MAX_OPS, 'x', &e->op_count, &ux, &ud, &uc, e->error_msg)) {
-                e->type = EXPR_ERROR;
-                return;
-            }
-            e->undefined_var = ud;
-            e->undef_name = uc;
+            bool ux = false;
+            if (!compile_expr_ops(e, rhs, 'x', &ux)) return;
             e->type = (op == INEQ_EQ) ? EXPR_EXPLICIT_Y : EXPR_INEQ_Y;
             return;
         }
 
         /* x = c or x < c ... */
         if (strcmp(lhs, "x") == 0) {
-            bool ux = false, ud = false; char uc = 0;
-            if (!compile_slice(rhs, e->ops, MAX_OPS, 'x', &e->op_count, &ux, &ud, &uc, e->error_msg)) {
-                e->type = EXPR_ERROR;
-                return;
-            }
+            bool ux = false;
+            if (!compile_expr_ops(e, rhs, 'x', &ux)) return;
             if (ux) {
                 e->type = EXPR_ERROR;
                 strcpy(e->error_msg, "Implicit x=...");
                 return;
             }
-            e->undefined_var = ud;
-            e->undef_name = uc;
             e->type = (op == INEQ_EQ) ? EXPR_VERTICAL_X : EXPR_INEQ_X;
+            if (op == INEQ_EQ && !e->undefined_var) {
+                e->eval_val = eval_bytecode(e->ops, e->op_count, 0.0f, 0);
+                e->eval_valid = isfinite(e->eval_val);
+            }
             return;
         }
 
@@ -482,30 +495,23 @@ void parser_compile_expr(Expr *e) {
             lhs[1] == '(' && isalpha((unsigned char)lhs[2]) && lhs[3] == ')') {
             e->func_name = lhs[0];
             e->func_param = lhs[2];
-            bool ux = false, ud = false; char uc = 0;
-            if (!compile_slice(rhs, e->ops, MAX_OPS, e->func_param, &e->op_count, &ux, &ud, &uc, e->error_msg)) {
-                e->type = EXPR_ERROR;
-                return;
-            }
-            e->undefined_var = ud;
-            e->undef_name = uc;
+            bool ux = false;
+            if (!compile_expr_ops(e, rhs, e->func_param, &ux)) return;
             e->type = EXPR_FUNC_DEF;
             return;
         }
 
-        /* Slider: a = const */
+        /* Slider: a = const (or uses defined x = c) */
         if (op == INEQ_EQ && strlen(lhs) == 1 && isalpha((unsigned char)lhs[0]) && lhs[0] != 'e') {
-            bool ux = false, ud = false; char uc = 0;
-            if (!compile_slice(rhs, e->ops, MAX_OPS, 'x', &e->op_count, &ux, &ud, &uc, e->error_msg)) {
-                e->type = EXPR_ERROR;
-                return;
-            }
-            if (ux || ud) {
+            bool ux = false;
+            if (!compile_expr_ops(e, rhs, 'x', &ux)) return;
+            float xv = 0.0f;
+            if (e->undefined_var || (ux && !lookup_x_def(&xv))) {
                 e->type = EXPR_ERROR;
                 strcpy(e->error_msg, "Invalid slider");
                 return;
             }
-            float val = eval_bytecode(e->ops, e->op_count, 0.0f, 0);
+            float val = eval_bytecode(e->ops, e->op_count, xv, 0);
             if (!isfinite(val)) {
                 e->type = EXPR_ERROR;
                 strcpy(e->error_msg, "Undefined");
@@ -560,13 +566,14 @@ void parser_compile_expr(Expr *e) {
                 e->type = EXPR_ERROR;
                 return;
             }
-            if (ux1 || ux2) {
+            float xv = 0.0f;
+            if ((ux1 || ux2) && !lookup_x_def(&xv)) {
                 e->type = EXPR_ERROR;
                 strcpy(e->error_msg, "Point has x");
                 return;
             }
-            e->eval_val = eval_bytecode(ops1, c1, 0.0f, 0);
-            e->eval_val2 = eval_bytecode(ops2, c2, 0.0f, 0);
+            e->eval_val = eval_bytecode(ops1, c1, xv, 0);
+            e->eval_val2 = eval_bytecode(ops2, c2, xv, 0);
             e->eval_valid = isfinite(e->eval_val) && isfinite(e->eval_val2);
             e->undefined_var = ud1 || ud2;
             e->undef_name = ud1 ? uc1 : uc2;
@@ -575,20 +582,16 @@ void parser_compile_expr(Expr *e) {
         }
     }
 
-    /* Bare expression: graphable if it uses x, otherwise inline numeric evaluation */
-    bool ux = false, ud = false; char uc = 0;
-    if (!compile_slice(trimmed, e->ops, MAX_OPS, 'x', &e->op_count, &ux, &ud, &uc, e->error_msg)) {
-        e->type = EXPR_ERROR;
-        return;
-    }
-    e->undefined_var = ud;
-    e->undef_name = uc;
-    if (ux) {
+    /* Bare expression: evaluates if x is defined or absent, otherwise graphs y = expr */
+    bool ux = false;
+    if (!compile_expr_ops(e, trimmed, 'x', &ux)) return;
+    float xv = 0.0f;
+    if (ux && (e->undefined_var || !lookup_x_def(&xv))) {
         e->type = EXPR_EXPLICIT_Y;
     } else {
         e->type = EXPR_EVAL;
-        if (!ud) {
-            e->eval_val = eval_bytecode(e->ops, e->op_count, 0.0f, 0);
+        if (!e->undefined_var) {
+            e->eval_val = eval_bytecode(e->ops, e->op_count, xv, 0);
             e->eval_valid = isfinite(e->eval_val);
             if (e->eval_valid) {
                 e->frac_valid = eval_float_to_frac(e->eval_val, &e->frac_num, &e->frac_den);
@@ -599,8 +602,20 @@ void parser_compile_expr(Expr *e) {
 
 void parser_compile_all(void) {
     parser_prescan_all();
-    for (int i = 0; i < g_app.expr_count; i++) {
-        parser_compile_expr(&g_app.exprs[i]);
+    static bool done[MAX_EXPRS];
+    memset(done, 0, sizeof(done));
+    for (int pass = 0; pass < 3; pass++) {
+        for (int i = 0; i < g_app.expr_count; i++) {
+            if (done[i]) continue;
+            ExprType t = g_app.exprs[i].type;
+            bool match = (pass == 0) ? (t == EXPR_SLIDER)
+                       : (pass == 1) ? (t == EXPR_VERTICAL_X || t == EXPR_FUNC_DEF)
+                                     : true;
+            if (match) {
+                done[i] = true;
+                parser_compile_expr(&g_app.exprs[i]);
+            }
+        }
     }
     g_app.dirty_graph = true;
 }

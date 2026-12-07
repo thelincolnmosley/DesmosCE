@@ -17,16 +17,6 @@ int graph_y_to_py(float y) {
     return graph_y0() + graph_h() - 1 - (int)roundf((y - g_app.cfg.y_min) * (float)graph_h() / yr);
 }
 
-float graph_px_to_x(int px) {
-    float xr = g_app.cfg.x_max - g_app.cfg.x_min;
-    return g_app.cfg.x_min + ((float)(px - graph_x0()) + 0.5f) * xr / (float)graph_w();
-}
-
-float graph_px_to_y(int py) {
-    float yr = g_app.cfg.y_max - g_app.cfg.y_min;
-    return g_app.cfg.y_min + ((float)(graph_y0() + graph_h() - 1 - py) + 0.5f) * yr / (float)graph_h();
-}
-
 static void draw_point_marker(int px, int py, uint8_t col, int gx, int gy, int gw, int gh) {
     if (px < gx - 3 || px >= gx + gw + 3 || py < gy - 3 || py >= gy + gh + 3) return;
     gfx_SetColor(COL_BG);
@@ -39,13 +29,20 @@ static inline int16_t fast_round_i16(float f) {
     return (int16_t)(f >= 0.0f ? (f + 0.5f) : (f - 0.5f));
 }
 
+__attribute__((noinline))
+static void draw_vseg(uint8_t *vbuf, int x, int y1, int y2, uint8_t col) {
+    asm_thick_vseg(vbuf, x, y1, y2, col,
+                   graph_x0(), graph_x0() + graph_w() - 1,
+                   graph_y0(), graph_y0() + graph_h() - 1);
+}
+
 static void draw_explicit_or_ineq_y(const Expr *e, uint8_t *vbuf,
                                      int gx, int gy, int gw, int gh) {
     static float y_vals[320];
     static int16_t py_vals[320];
     static bool valid[320];
 
-    const int step = g_app.pan_fast ? 4 : 1;
+    const int step = g_app.pan_fast ? 8 : 1;
     const float xmin = g_app.cfg.x_min;
     const float xmax = g_app.cfg.x_max;
     const float ymin = g_app.cfg.y_min;
@@ -57,7 +54,7 @@ static void draw_explicit_or_ineq_y(const Expr *e, uint8_t *vbuf,
     float x = xmin + 0.5f * dx_per_px;
 
     for (int c = 0; c < gw; c += step) {
-        if ((c & 63) == 0) input_pump();
+        if ((c & 127) == 0) input_pump();
         float y = eval_expr_at(e, x);
         if (isfinite(y)) {
             y_vals[c] = y;
@@ -78,17 +75,11 @@ static void draw_explicit_or_ineq_y(const Expr *e, uint8_t *vbuf,
         bool shade_below = (e->ineq == INEQ_LT || e->ineq == INEQ_LE);
         int shade_step = g_app.pan_fast ? 2 : 1;
         for (int c = 0; c < gw; c += shade_step) {
-            int sc = (step == 4) ? (c & ~3) : c;
+            int sc = (step == 8) ? (c & ~7) : c;
             if (!valid[sc]) continue;
             int py = py_vals[sc];
-            int y1, y2;
-            if (shade_below) {
-                y1 = (py + 1 > gy) ? (py + 1) : gy;
-                y2 = gy + gh - 1;
-            } else {
-                y1 = gy;
-                y2 = (py - 1 < gy + gh - 1) ? (py - 1) : (gy + gh - 1);
-            }
+            int y1 = shade_below ? ((py + 1 > gy) ? (py + 1) : gy) : gy;
+            int y2 = shade_below ? (gy + gh - 1) : ((py - 1 < gy + gh - 1) ? (py - 1) : (gy + gh - 1));
             if (y1 <= y2) {
                 asm_stipple_vspan(vbuf, gx + c, y1, y2, tint);
             }
@@ -98,6 +89,7 @@ static void draw_explicit_or_ineq_y(const Expr *e, uint8_t *vbuf,
     /* Boundary curve pass */
     uint8_t col = curve_color_at(e->color_idx);
     bool dashed = (e->type == EXPR_INEQ_Y) && (e->ineq == INEQ_LT || e->ineq == INEQ_GT);
+    gfx_SetColor(col);
 
     int prev_c = -1;
     for (int c = 0; c < gw; c += step) {
@@ -124,24 +116,19 @@ static void draw_explicit_or_ineq_y(const Expr *e, uint8_t *vbuf,
                                          (y_b > gy + gh - 1) ? (gy + gh - 1) : y_b,
                                          col, 0xF0);
                     } else {
-                        asm_thick_vseg(vbuf, gx + c, y_a, y_b + 1, col,
-                                       gx, gx + gw - 1, gy, gy + gh - 1);
+                        draw_vseg(vbuf, gx + c, y_a, y_b + 1, col);
                     }
                 }
             } else if (step > 1) {
-                gfx_SetColor(col);
                 gfx_Line(gx + prev_c, py0, gx + c, py);
-                gfx_Line(gx + prev_c, py0 + 1, gx + c, py + 1);
             } else {
                 int y_a = py0, y_b = py;
                 if (y_a > y_b) { int t = y_a; y_a = y_b; y_b = t; }
                 if (y_b - y_a < 1) y_b = y_a + 1;
-                asm_thick_vseg(vbuf, gx + c, y_a, y_b, col,
-                               gx, gx + gw - 1, gy, gy + gh - 1);
+                draw_vseg(vbuf, gx + c, y_a, y_b, col);
             }
         } else if (!dashed || (c & 7) < 4) {
-            asm_thick_vseg(vbuf, gx + c, py, py + 1, col,
-                           gx, gx + gw - 1, gy, gy + gh - 1);
+            draw_vseg(vbuf, gx + c, py, py + 1, col);
         }
         prev_c = c;
     }
@@ -173,8 +160,7 @@ static void draw_vertical_or_ineq_x(const Expr *e, uint8_t *vbuf,
                 asm_vline_dashed(vbuf, px + 1, gy, gy + gh - 1, col, 0xF0);
             }
         } else {
-            asm_thick_vseg(vbuf, px, gy, gy + gh - 1, col,
-                           gx, gx + gw - 1, gy, gy + gh - 1);
+            draw_vseg(vbuf, px, gy, gy + gh - 1, col);
         }
     }
 }
@@ -187,7 +173,6 @@ void grapher_draw_all(void) {
     if (gw <= 0 || gh <= 0) return;
 
     gfx_SetClipRegion(gx, gy, gx + gw, gy + gh);
-    gfx_Wait();
     uint8_t *vbuf = &gfx_vbuffer[0][0];
 
     /* Pass 1: Inequalities first so curves draw cleanly on top of shading */

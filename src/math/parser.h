@@ -36,7 +36,8 @@ typedef enum {
     F1_CEIL,
     F1_FLOOR,
     F1_ROUND,
-    F1_SIGN
+    F1_SIGN,
+    F1_ABS
 } Func1Id;
 
 typedef enum {

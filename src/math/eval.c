@@ -35,21 +35,15 @@ static long igcd(long a, long b) {
     return a;
 }
 
-static float calc_npr(long n, long r) {
+static float calc_comb(long n, long r, bool is_comb) {
     if (n < 0 || r < 0 || r > n || n > 34) return NAN;
-    float res = 1.0f;
-    for (long i = 0; i < r; i++) res *= (float)(n - i);
-    return res;
-}
-
-static float calc_ncr(long n, long r) {
-    if (n < 0 || r < 0 || r > n || n > 34) return NAN;
-    if (r > n - r) r = n - r;
+    if (is_comb && r > n - r) r = n - r;
     float res = 1.0f;
     for (long i = 1; i <= r; i++) {
-        res = res * (float)(n - r + i) / (float)i;
+        res *= (float)(n - r + i);
+        if (is_comb) res /= (float)i;
     }
-    return roundf(res);
+    return is_comb ? roundf(res) : res;
 }
 
 static float s_vm_stk[5][24];
@@ -79,24 +73,28 @@ float eval_bytecode(const Op *ops, uint8_t count, float x_val, uint8_t depth) {
         if (code == OP_FUNC1) {
             if (sp < 1) return NAN;
             float v = stk[sp - 1];
+            float a = deg ? (v * DEG_TO_RAD) : v;
             switch (o->aux) {
-            case F1_SIN:   v = sinf(deg ? v * DEG_TO_RAD : v); break;
-            case F1_COS:   v = cosf(deg ? v * DEG_TO_RAD : v); break;
+            case F1_SIN:   v = sinf(a); break;
+            case F1_COS:   v = cosf(a); break;
             case F1_TAN: {
-                float a = deg ? v * DEG_TO_RAD : v;
                 float c = cosf(a);
                 v = (fabsf(c) < 1e-6f) ? NAN : (sinf(a) / c);
                 break;
             }
-            case F1_ASIN:  v = asinf(v); if (deg) v *= RAD_TO_DEG; break;
-            case F1_ACOS:  v = acosf(v); if (deg) v *= RAD_TO_DEG; break;
-            case F1_ATAN:  v = atanf(v); if (deg) v *= RAD_TO_DEG; break;
-            case F1_SINH: { float ep = expf(v); v = 0.5f * (ep - 1.0f / ep); break; }
-            case F1_COSH: { float ep = expf(v); v = 0.5f * (ep + 1.0f / ep); break; }
+            case F1_ASIN:  v = asinf(v); break;
+            case F1_ACOS:  v = acosf(v); break;
+            case F1_ATAN:  v = atanf(v); break;
+            case F1_SINH:
+            case F1_COSH:
             case F1_TANH: {
-                if (v > 10.0f) v = 1.0f;
-                else if (v < -10.0f) v = -1.0f;
-                else { float e2 = expf(2.0f * v); v = (e2 - 1.0f) / (e2 + 1.0f); }
+                if (o->aux == F1_TANH) {
+                    if (v > 10.0f) { v = 1.0f; break; }
+                    if (v < -10.0f) { v = -1.0f; break; }
+                }
+                float ep = expf((o->aux == F1_TANH) ? (2.0f * v) : v);
+                if (o->aux == F1_TANH) v = (ep - 1.0f) / (ep + 1.0f);
+                else v = 0.5f * ((o->aux == F1_SINH) ? (ep - 1.0f / ep) : (ep + 1.0f / ep));
                 break;
             }
             case F1_EXP:   v = expf(v); break;
@@ -107,8 +105,10 @@ float eval_bytecode(const Op *ops, uint8_t count, float x_val, uint8_t depth) {
             case F1_FLOOR: v = floorf(v); break;
             case F1_ROUND: v = roundf(v); break;
             case F1_SIGN:  v = (v > 0.0f) ? 1.0f : ((v < 0.0f) ? -1.0f : 0.0f); break;
+            case F1_ABS:   v = fabsf(v); break;
             default: v = NAN; break;
             }
+            if (deg && o->aux >= F1_ASIN && o->aux <= F1_ATAN) v *= RAD_TO_DEG;
             stk[sp - 1] = v;
             continue;
         }
@@ -131,9 +131,6 @@ float eval_bytecode(const Op *ops, uint8_t count, float x_val, uint8_t depth) {
         else if (code == OP_POW) {
             if (b == 2.0f) a = a * a;
             else if (b == 3.0f) a = a * a * a;
-            else if (b == 1.0f) { }
-            else if (b == 0.0f) a = 1.0f;
-            else if (b == -1.0f) a = (a == 0.0f) ? NAN : (1.0f / a);
             else if (b == 0.5f) a = (a < 0.0f) ? NAN : sqrtf(a);
             else if (a < 0.0f && fabsf(b - roundf(b)) < 1e-6f) {
                 long ie = (long)roundf(b);
@@ -143,23 +140,21 @@ float eval_bytecode(const Op *ops, uint8_t count, float x_val, uint8_t depth) {
                 a = powf(a, b);
             }
         } else if (code == OP_FUNC2) {
-            switch (o->aux) {
-            case F2_NTHROOT:
+            if (o->aux == F2_NTHROOT) {
                 if (a == 0.0f) a = NAN;
                 else if (b < 0.0f && fabsf(a - roundf(a)) < 1e-6f && ((long)roundf(a) & 1)) a = -powf(-b, 1.0f / a);
                 else a = (b < 0.0f) ? NAN : powf(b, 1.0f / a);
-                break;
-            case F2_MOD: a = (b == 0.0f) ? NAN : fmodf(a, b); break;
-            case F2_GCD: a = (float)igcd((long)roundf(a), (long)roundf(b)); break;
-            case F2_LCM: {
+            } else if (o->aux == F2_MOD) {
+                a = (b == 0.0f) ? NAN : fmodf(a, b);
+            } else {
                 long ia = (long)roundf(a), ib = (long)roundf(b);
-                long g = igcd(ia, ib);
-                a = (g == 0) ? 0.0f : fabsf((float)((ia / g) * ib));
-                break;
-            }
-            case F2_NPR: a = calc_npr((long)roundf(a), (long)roundf(b)); break;
-            case F2_NCR: a = calc_ncr((long)roundf(a), (long)roundf(b)); break;
-            default: a = NAN; break;
+                if (o->aux == F2_GCD) a = (float)igcd(ia, ib);
+                else if (o->aux == F2_LCM) {
+                    long g = igcd(ia, ib);
+                    a = (g == 0) ? 0.0f : fabsf((float)((ia / g) * ib));
+                } else {
+                    a = calc_comb(ia, ib, o->aux == F2_NCR);
+                }
             }
         } else {
             return NAN;
@@ -268,10 +263,11 @@ void eval_format_num(float v, char *out, size_t cap, int max_dec) {
     float scale = 1.0f;
     for (int i = 0; i < max_dec; i++) scale *= 10.0f;
 
-    unsigned long scaled = (unsigned long)(av * scale + 0.5f);
+    unsigned long whole = (unsigned long)av;
+    float frac_f = av - (float)whole;
     unsigned long iscale = (unsigned long)scale;
-    unsigned long whole = scaled / iscale;
-    unsigned long frac = scaled % iscale;
+    unsigned long frac = (unsigned long)(frac_f * scale + 0.5f);
+    if (frac >= iscale) { whole++; frac -= iscale; }
 
     char wb[14];
     fmt_int((long)whole, wb, sizeof(wb));
