@@ -71,4 +71,13 @@ docs/screenshots/ README images
 ```
 
 ## Contributing
-See [CONTRIBUTING.md](CONTRIBUTING.md). Code is MIT licensed ([LICENSE](LICENSE)).
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Legal & credits
+- Independent, non-commercial fan project. Not affiliated with Desmos Studio PBC, Amplify, or Texas Instruments.
+- "Desmos", its wordmark and icon, and "TI-84 Plus CE" belong to their respective owners and are used only to identify and visually match the interface being ported. If a rights holder objects, the assets will be removed or replaced on request.
+- Built with the [CE C/C++ Toolchain](https://github.com/CE-Programming/toolchain) and its libraries (`graphx`, `keypadc`), which have their own licenses.
+- The [MIT license](LICENSE) covers only the original source code in this repository, not third-party trademarks or assets.
+- Don't use this to cheat on exams. Check your test's calculator policy.
+
+Full details: [NOTICE.md](NOTICE.md).
